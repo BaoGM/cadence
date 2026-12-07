@@ -1026,7 +1026,10 @@ def test_vector_transport_loop_toggle():
         playback=[b for b in win.transport_widget.findChildren(TransportButton) if type(b) is TransportButton]
         assert len(playback)==6
         for b in playback:
-            assert b.height()==30 and b.width()==(39 if b is win.play_btn else 28) and not b.text()
+            minimum, maximum = (24, 39) if b is win.play_btn else (19, 28)
+            assert (b.minimumWidth(), b.maximumWidth()) == (minimum, maximum)
+            assert minimum <= b.width() <= maximum
+            assert b.height() == 30 and not b.text()
     finally: win.close(); app.processEvents()
 
 def test_waveform_peaks_and_visual_normalization(tmp_path):

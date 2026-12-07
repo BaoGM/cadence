@@ -1,0 +1,20 @@
+Cadence 2.0.23 — Windows
+Changements depuis la version publique 2.0.18
+
+Montage et annotations
+Maintenez Ctrl et tirez le bord d’un clip pour le raccourcir ou le rallonger. Relâchez la souris pour valider, ou Ctrl pour annuler. Ctrl + glisser déplace un marqueur ou une clé de dessin et permet de modifier la durée par ses poignées. Les marqueurs, leurs commentaires et les dessins suivent les coupes, les insertions et les déplacements. Sur deux pistes vidéo, les annotations communes suivent les modifications portant sur les deux pistes ensemble.
+
+Dans le menu contextuel, « Supprimer la vidéo » referme le vide sur la piste. Si la liaison audio/vidéo est active, le son correspondant est supprimé avec le clip. La source reste disponible dans Médias et Ctrl+Z annule la suppression.
+
+Lecture et comparaison
+Les deux boutons de comparaison restent visibles dans les commandes de lecture. Le bouton de mode parcourt les six modes de comparaison avant de désactiver la comparaison. Le bouton A/B permet de retrouver directement le dernier mode utilisé.
+
+Les bandeaux de Lecture s’ouvrent au survol du haut de la vidéo, de la barre de titre Windows et de la zone des commandes près de la timeline. Lorsqu’une autre application est active, elle garde le clavier. Dans Options > Interface, « Toujours afficher les bandeaux en mode Lecture » garde les deux bandeaux visibles. Le menu Montage est également disponible en Lecture.
+
+La présentation des images à 60 i/s suit désormais l’échéance de chaque image et l’horloge audio entre deux blocs. Le scrub repart dès que vous inversez le mouvement à une extrémité du montage.
+
+Dépôt de fichiers
+Depuis l’Explorateur, déposez les vidéos sur Lecture pour les ajouter à la piste active, sur Médias pour les garder comme sources ou sur Références pour la comparaison. Dans la Bibliothèque, déposez-les dans un dossier suivi ou une liste. Cadence propose de créer une liste si aucune destination n’est choisie.
+
+Moteur multimédia
+Le FFmpeg embarqué intègre le correctif shaderc v2026.5 pour l’avis OSV-2026-1137. Cette version conserve les codecs de la 2.0.22, dont HAP. Les aperçus de repli, la capture et les exports ont été testés. Sur les 13 formats comparés, les images et les échantillons audio décodés sont identiques à ceux de la 2.0.22.

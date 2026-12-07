@@ -2,6 +2,7 @@
 from dataclasses import replace
 from model import track_state,with_tracks
 from cadence_change import plan_ranges,build_change
+from timeline_annotations import Annotations
 
 
 def plan_tracks(document,keys=None,span=None,spans=None,all_tracks=False):
@@ -20,7 +21,8 @@ def build_tracks(state,media,fps,plans,target,mode,pitch,quality,progress,cancel
     all_selected=len(plans)==len(state.tracks)
     for index,(track,ranges) in enumerate(plans):
         single=track_state(state,track)
-        single=replace(single,drawings_linked=state.drawings_linked and all_selected)
+        if not all_selected:
+            single=Annotations().apply(single)
         changed,updated=build_change(single,updated,fps,ranges,target,mode,pitch,quality,
             lambda value,message:progress((index+value)/len(plans),message),cancel)
         outcomes[track.info.id]=changed

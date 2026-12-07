@@ -65,5 +65,9 @@
   "tests/test_studio_exports.py",
   "tests/test_thumbnail_trim218.py",
   "tests/test_time_warp217.py",
-  "tests/test_warp_window217.py"
+  "tests/test_warp_window217.py",
+  "tests/test_panel_file_drops220.py",
+  "tests/test_playback_clock220.py",
+  "tests/test_scrub_bars220.py",
+  "tests/test_timeline_annotations220.py"
 ]

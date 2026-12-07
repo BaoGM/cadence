@@ -16,7 +16,12 @@ MODES=[('Côte à côte','horizontal'),('Dessus / dessous','vertical'),('Overlay
 class ComparisonButton(TransportButton):
     def __init__(self,symbol,callback):
         super().__init__(symbol,callback,name='comparisonControl')
-        self.setFixedSize(36,34)
+        self.setFixedHeight(34)
+        self.setMinimumWidth(28)
+        self.setMaximumWidth(36)
+    def nextCheckState(self):
+        # A mode changes its icon on each click but stays checked until comparison ends.
+        pass
     def draw_symbol(self,p,color):
         pen=p.pen(); pen.setWidthF(1.6); p.setPen(pen)
         def frame(x,y,w,h): p.drawRoundedRect(QRectF(x,y,w,h),.5,.5)
@@ -124,24 +129,32 @@ class ComparisonMixin(ReferenceQueueMixin):
         self.refresh_reference_choices(); self.comparison_visual_changed()
     def build_comparison_controls(self):
         self.compare_controls=QWidget(); row=QHBoxLayout(self.compare_controls); row.setContentsMargins(3,0,0,0); row.setSpacing(1)
+        row.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.compare_cycle_btn=ComparisonButton('off',self.cycle_comparison)
+        self.compare_cycle_btn.setCheckable(True)
         self.compare_swap_btn=ComparisonButton('ab',self.swap_comparison)
         row.addWidget(self.compare_cycle_btn); row.addWidget(self.compare_swap_btn)
         self.transport_center.addWidget(self.compare_controls)
+    def next_comparison_index(self):
+        if not self.compare_enabled.isChecked(): return 0
+        index=self.compare_mode.currentIndex()+1
+        return index if index<self.compare_mode.count() else None
     def cycle_comparison(self):
         if self.editing_text(): return
-        if not self.compare_enabled.isChecked():
-            self.compare_mode.setCurrentIndex(0)
-            self.compare_enabled.setChecked(True)
+        index=self.next_comparison_index()
+        if index is None:
+            self.compare_enabled.setChecked(False)
         else:
-            self.compare_mode.setCurrentIndex((self.compare_mode.currentIndex()+1)%self.compare_mode.count())
+            self.set_compare_mode(index)
     def sync_comparison_controls(self):
         enabled=self.compare_enabled.isChecked(); mode=self.compare_mode.currentData(); swapped=self.viewer.compare_swapped
         symbol=('front_b' if swapped else 'front_a') if mode=='front' else mode
+        self.compare_cycle_btn.setChecked(enabled)
         self.compare_cycle_btn.setSymbol(symbol if enabled else 'off')
         title=('B devant A' if swapped else 'A devant B') if mode=='front' else self.compare_mode.currentText()
         current=title if enabled else 'Vidéo A seule'
-        next_title=MODES[(self.compare_mode.currentIndex()+1)%len(MODES) if enabled else 0][0]
+        next_index=self.next_comparison_index()
+        next_title=MODES[next_index][0] if next_index is not None else 'Vidéo A seule'
         tip=f'Comparaison : {current}\nClic : {next_title}'
         if not self.compare_media and not getattr(self,'reference_track_id',None): tip+='\nChoisir une référence B dans les réglages.'
         self.compare_cycle_btn.setToolTip(tr(tip)); self.compare_cycle_btn.setAccessibleName(tr('Mode de comparaison : '+current))
@@ -189,7 +202,10 @@ class ComparisonMixin(ReferenceQueueMixin):
     def open_reference(self):
         if self.job: return
         paths,_=QFileDialog.getOpenFileNames(self,tr('Ajouter des références B'),'',tr('Vidéos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.mpg *.mpeg *.mts);;Tous les fichiers (*)'))
-        if not paths: return
+        self.add_reference_paths(paths)
+
+    def add_reference_paths(self, paths):
+        if self.job or not paths: return
         quality=self.preferences.get('preview_quality','native')
         def prepare(progress,cancel):
             result=[]

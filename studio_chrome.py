@@ -115,14 +115,12 @@ def build_editing_menu(w):
         ('copy_audio', 'Copier/coller le son', False, 'Décoché : les images collées sont accompagnées de silence. Cocher avant de copier pour inclure le son.'),
         ('leave_gap', 'Laisser un vide', False, 'Alt-déplacement : conserver un vide à la place du bloc déplacé.'),
         ('link_tracks', 'Audio / vidéo liés', True, 'Désactiver pour déplacer uniquement la piste saisie avec Alt.'),
-        ('link_drawings', 'Dessins / vidéo liés', True, 'Les clés suivent les déplacements, coupes et insertions vidéo. Décocher pour garder le calque indépendant.'),
     ):
         choice = choices.addAction(tr(name))
         choice.setToolTip(tr(hint))
         choice.setCheckable(True)
         choice.setChecked(checked)
         setattr(w, attr, choice)
-    w.link_drawings.toggled.connect(w.set_drawings_linked)
 
 
 class StudioChrome(QObject):
@@ -587,8 +585,6 @@ class StudioChrome(QObject):
         w.transport_left.setSpacing(10)
         w.transport_center.setContentsMargins(0, 0, 0, 0)
         w.transport_center.setSpacing(2)
-        w.compare_controls.setVisible(w.compare_enabled.isChecked())
-        w.compare_enabled.toggled.connect(w.compare_controls.setVisible)
         for i in range(w.transport_center.count()):
             b = w.transport_center.itemAt(i).widget()
             if b:
@@ -706,15 +702,16 @@ class StudioChrome(QObject):
         editing = not self.headers.read
         compact = editing and self.view.width() < 365
         overflow = compact and self.view.width() < 245
-        compact_reader = not editing and self.top.width() < 780
+        compact_reader = not editing and self.top.width() < 1000
         key = (compact,overflow,compact_reader)
         if key==getattr(self,'viewer_density',None):
             return
         self.viewer_density = key
         menu = self.w.editing_overflow
-        menu.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextBesideIcon)
-        menu.setMinimumWidth(39 if compact else 0)
-        menu.setMaximumWidth(39 if compact else 16777215)
+        compact_menu = compact or compact_reader
+        menu.setToolButtonStyle(Qt.ToolButtonIconOnly if compact_menu else Qt.ToolButtonTextBesideIcon)
+        menu.setMinimumWidth(39 if compact_menu else 0)
+        menu.setMaximumWidth(39 if compact_menu else 16777215)
         self.menu_button.setToolButtonStyle(Qt.ToolButtonIconOnly if compact_reader else Qt.ToolButtonTextBesideIcon)
         for button in self.mode_buttons.values():
             button.setToolButtonStyle(Qt.ToolButtonTextOnly if compact_reader else Qt.ToolButtonTextBesideIcon)
@@ -747,7 +744,6 @@ class StudioChrome(QObject):
         self.breadcrumb.setVisible(not small and bool(self.breadcrumb.value) and not read)
         self.track_count.setVisible(not narrow)
         self.top.setFixedHeight(36 if short else 42 if low else 53)
-        self.w.editing_overflow.setVisible(not read)
         if not read:
             self.top.layout().setSpacing(4 if narrow else 8)
             self.top.layout().setContentsMargins(6 if narrow else 16,0,6 if narrow else 16,0)

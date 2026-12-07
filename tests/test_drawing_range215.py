@@ -42,17 +42,17 @@ def test_resize_after_drawing_on_shift_range(window, application, mode, lane):
         image = t.grab().toImage()
         assert image.pixelColor(inside, y) == image.pixelColor(outside, y)
 
-    mouse(t, QEvent.Type.MouseButtonPress, point(11, y))
-    mouse(t, QEvent.Type.MouseMove, point(6, y))
+    mouse(t, QEvent.Type.MouseButtonPress, point(11, y), Qt.ControlModifier)
+    mouse(t, QEvent.Type.MouseMove, point(6, y), Qt.ControlModifier)
     assert t.drawing_track.preview[0].end == 6
     clear_at_old_end()
     QTest.keyClick(t, Qt.Key.Key_Escape)
     assert w.doc.state == original and t.selection_track == lane
-    mouse(t, QEvent.Type.MouseButtonRelease, point(6, y))
+    mouse(t, QEvent.Type.MouseButtonRelease, point(6, y), Qt.ControlModifier)
 
-    mouse(t, QEvent.Type.MouseButtonPress, point(11, y))
-    mouse(t, QEvent.Type.MouseMove, point(6, y))
-    mouse(t, QEvent.Type.MouseButtonRelease, point(6, y))
+    mouse(t, QEvent.Type.MouseButtonPress, point(11, y), Qt.ControlModifier)
+    mouse(t, QEvent.Type.MouseMove, point(6, y), Qt.ControlModifier)
+    mouse(t, QEvent.Type.MouseButtonRelease, point(6, y), Qt.ControlModifier)
     assert w.doc.state.drawings[0].end == 6
     assert t.selection_track == lane
     assert w.doc.state.selection == ((2, 6) if lane == 'drawing' else (2, 11))

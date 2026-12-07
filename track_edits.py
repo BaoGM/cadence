@@ -2,6 +2,7 @@
 from copy import copy
 from dataclasses import replace
 from functools import wraps
+from timeline_annotations import Annotations
 
 
 def selected_tracks(operation):
@@ -16,7 +17,7 @@ def selected_tracks(operation):
         if not targets: return 0 if operation.__name__ in ('copy','cut') else False
         if len(tracks)==1:
             if operation.__name__=='paste' and tracks[0].info.id in document.track_clipboards:
-                document.clipboard,document.audio_clipboard,document.drawing_clipboard,document.drawing_clipboard_length=document.track_clipboards[tracks[0].info.id]
+                document.restore_clipboard(document.track_clipboards[tracks[0].info.id])
             result=operation(document,*args,**kwargs)
             if operation.__name__ in ('copy','cut') and result:
                 document.track_clipboards={tracks[0].info.id:document.clipboard_state()}
@@ -28,13 +29,14 @@ def selected_tracks(operation):
             if clip_operation:
                 spans=document.state.selection_ranges(target.info.id)
                 proxy.state=replace(proxy.state,selection=spans[0],selected_clips=tuple((target.info.id,a,b) for a,b in spans))
-            proxy.state=replace(proxy.state,drawings_linked=document.state.drawings_linked and all_selected)
+            if not all_selected:
+                proxy.state=Annotations().apply(proxy.state)
             proxy.undo_stack=[]; proxy.redo_stack=[]; proxy.track_clipboards={}
             proxy.selected_track_ids=(target.info.id,); proxy.active_track_id=target.info.id
             proxy.snap_destination=lambda frame,track='video':document.snap_destination(frame,track)
             if operation.__name__=='paste' and document.track_clipboards:
                 clipboard=document.track_clipboards.get(target.info.id,next(iter(document.track_clipboards.values())))
-                proxy.clipboard,proxy.audio_clipboard,proxy.drawing_clipboard,proxy.drawing_clipboard_length=clipboard
+                proxy.restore_clipboard(clipboard)
             required=0
             if operation.__name__ in ('paste','insert_gap'): required=document.state.position
             elif operation.__name__ in ('copy','cut'): required=max(b for a,b in (proxy.state.selection_ranges() or (document.selected(),)))
@@ -50,14 +52,15 @@ def selected_tracks(operation):
         if copied:
             document.track_clipboards=copied
             active=copied.get(document.active_track_id,next(iter(copied.values())))
-            document.clipboard,document.audio_clipboard,document.drawing_clipboard,document.drawing_clipboard_length=active
+            document.restore_clipboard(active)
         if outcomes:
             updated=with_tracks(document.state,tuple(outcomes[t.info.id][0] if t.info.id in outcomes else t for t in tracks))
             leader=max(targets,key=lambda t:t.length)
             _,changed,label=outcomes.get(leader.info.id,next(iter(outcomes.values())))
-            updated=replace(updated,position=min(changed.position,max(0,updated.length-1)),
-                            selection=changed.selection,loop_range=changed.loop_range,
-                            drawings=changed.drawings if all_selected else document.state.drawings)
+            if all_selected:
+                updated=Annotations.from_state(changed).apply(updated)
+            updated=replace(updated,retained_sources=changed.retained_sources,position=min(changed.position,max(0,updated.length-1)),
+                            selection=changed.selection,loop_range=changed.loop_range)
             document.commit(label,updated)
         if operation.__name__ in ('copy','cut'): return max(results,default=0)
         return bool(outcomes)

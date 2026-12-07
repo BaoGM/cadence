@@ -41,8 +41,6 @@ def test_timeline_remap_history_and_roundtrip(fake_media,tmp_path):
     d=Document();d.media=media;d.state=old;d.commit('cadence',new);d.undo();assert d.state==old;d.redo();assert d.state==new
     d.save(tmp_path/'rate.cadence');loaded=Document.load(tmp_path/'rate.cadence')
     assert loaded.fps==24 and loaded.state==new and loaded.to_data()['version']==14
-    unlinked,_=change(replace(old,drawings_linked=False),fake_media)
-    assert unlinked.drawings==old.drawings
 
 
 def test_colliding_drawings_not_lost(fake_media,tmp_path):

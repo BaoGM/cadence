@@ -216,6 +216,7 @@ class DrawController(QObject):
         w.timeline.marker_hover.checkboxChanged.connect(self.comments.toggle_hover_checkbox)
         w.timeline.renameMarker.connect(self.rename_marker)
         w.timeline.markerMoved.connect(self.move_marker)
+        w.timeline.markerResized.connect(self.resize_marker)
         w.timeline.markersDeleted.connect(self.delete_markers)
     def toggle_comments(self,checked):
         if checked:
@@ -243,6 +244,11 @@ class DrawController(QObject):
         if w.job: return
         w.pause(); self.finish()
         if w.doc.move_marker(source,destination): w.refresh(); w.request_frame()
+    def resize_marker(self,source,start,end):
+        w=self.win
+        if w.job: return
+        w.pause(); self.finish()
+        if w.doc.resize_marker(source,start,end): w.refresh(); w.request_frame()
     def rename_marker(self,frame):
         w=self.win
         if w.job or frame not in w.doc.state.frame_markers: return

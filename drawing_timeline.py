@@ -111,6 +111,7 @@ class DrawingTimeline(QObject):
                 t.selection_track='drawing'
             self.drag=ContinuousDrag(e.globalPosition()); self.scale=t.span()/t.track_width(); self.start_frame=t.frame_for(e.position().x()); self.preview=None; self.change=None; self.valid=True
             t.begin_range_drag(self.start_frame)
+            self.ctrl_edit=e.modifiers()==Qt.ControlModifier
             if e.modifiers()&Qt.KeyboardModifier.AltModifier:
                 if not self.key:
                     self.drag.finish()
@@ -126,6 +127,12 @@ class DrawingTimeline(QObject):
             elif self.key:
                 self.mode=self.resize_mode(self.key,e.position().x())
                 self.span=(self.key.start,self.key.end)
+                if not self.ctrl_edit:
+                    if self.mode=='click':
+                        self.mode='key_click'
+                    else:
+                        self.pressed_handle='left' if e.position().x()<t.x_for((self.key.start+self.key.end)/2) else 'right'
+                        self.mode='handle_click'
             else: self.mode=t.update_range_drag(self.start_frame,e.modifiers())
             e.accept(); return True
         if kind==QEvent.Type.MouseMove:
@@ -133,13 +140,14 @@ class DrawingTimeline(QObject):
                 self.hover_handle=None
                 if self.contains(e.position()):
                     key=self.hit(e.position().x()); edge=key and self.resize_mode(key,e.position().x())!='click'
-                    if edge: self.hover_handle=(key,'left' if e.position().x()<t.x_for((key.start+key.end)/2) else 'right')
-                    t.setCursor(Qt.CursorShape.SizeHorCursor if edge else Qt.CursorShape.OpenHandCursor if key else Qt.CursorShape.ArrowCursor)
+                    if edge and e.modifiers()==Qt.ControlModifier:
+                        self.hover_handle=(key,'left' if e.position().x()<t.x_for((key.start+key.end)/2) else 'right')
+                    t.setCursor(Qt.CursorShape.SizeHorCursor if self.hover_handle else Qt.CursorShape.OpenHandCursor if key and e.modifiers() in (Qt.ControlModifier,Qt.AltModifier) else Qt.CursorShape.ArrowCursor)
                 else: t.unsetCursor()
                 return False
             distance=self.drag.move(e.globalPosition()).x()
             delta=round(distance*self.scale); n=t.state.length
-            if self.mode in ('scrub','select') or self.mode=='click' and e.modifiers()&Qt.KeyboardModifier.ShiftModifier:
+            if self.mode in ('scrub','select') or self.mode in ('key_click','handle_click') and abs(distance)>=3 or self.mode in ('click','key_click') and e.modifiers()&Qt.KeyboardModifier.ShiftModifier:
                 frame=max(0,min(n-1,self.start_frame+delta)); t.ensure_visible(frame)
                 if e.modifiers() & Qt.ShiftModifier: t.selection_track='drawing'
                 self.mode=t.update_range_drag(frame,e.modifiers())
@@ -154,7 +162,9 @@ class DrawingTimeline(QObject):
                 self.preview=resize_key(self.source,a,new_start,new_end,n)
                 index=self.source.index(self.key); key=self.preview[index]; self.change=(a,key.start,key.end); t.ensure_visible(key.start if self.mode=='left' or self.mode=='extend' and delta<0 else key.end-1)
             t.update(); e.accept(); return True
-        if kind in (QEvent.Type.KeyPress,QEvent.Type.KeyRelease) and e.key()==Qt.Key.Key_Shift and self.mode in ('scrub','select','click'):
+        if kind==QEvent.KeyRelease and e.key()==Qt.Key_Control and not e.isAutoRepeat() and self.mode in ('click','move','left','right','extend') and self.ctrl_edit:
+            self.cancel(); e.accept(); return True
+        if kind in (QEvent.Type.KeyPress,QEvent.Type.KeyRelease) and e.key()==Qt.Key.Key_Shift and self.mode in ('scrub','select','click','key_click','handle_click'):
             if not e.isAutoRepeat():
                 modifiers=e.modifiers()|Qt.KeyboardModifier.ShiftModifier if kind==QEvent.Type.KeyPress else e.modifiers()&~Qt.KeyboardModifier.ShiftModifier
                 if modifiers & Qt.ShiftModifier: t.selection_track='drawing'
@@ -165,12 +175,10 @@ class DrawingTimeline(QObject):
             if change and valid:
                 if mode=='move': t.drawingMoved.emit(*change)
                 elif mode in ('left','right','extend'): t.drawingResized.emit(*change)
-            elif mode=='click': t.seek.emit(self.key.start)
+            elif mode in ('click','key_click'): t.seek.emit(self.key.start)
             t.unsetCursor(); t.update(); t.finish_range_drag()
-            if not change and e.modifiers()==Qt.NoModifier and mode in ('left','right','extend'):
-                part=mode
-                if part=='extend': part='left' if e.position().x()<t.x_for((self.key.start+self.key.end)/2) else 'right'
-                self.focus_part(self.key,part)
+            if not change and mode=='handle_click':
+                self.focus_part(self.key,self.pressed_handle)
             e.accept(); return True
         if kind==QEvent.Type.ShortcutOverride and e.key()==Qt.Key.Key_Escape and self.mode:
             e.accept(); return True

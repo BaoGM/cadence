@@ -117,12 +117,49 @@ def overlay(parent):
     return frame
 
 
+def show_overlay(frame):
+    if QApplication.platformName() != 'windows':
+        frame.show()
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetWindow.restype = wintypes.HWND
+    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    owner = int(frame.parentWidget().winId())
+    hwnd = int(frame.winId())
+    # Keep the strip immediately above Cadence, below windows that overlap it.
+    previous = user.GetWindow(owner, 3)  # GW_HWNDPREV
+    if previous == hwnd:
+        previous = user.GetWindow(hwnd, 3)
+    if previous and user.GetWindowLongW(previous, -20) & 8:  # WS_EX_TOPMOST
+        previous = None
+    frame.show()
+    user.SetWindowPos(hwnd, previous, 0, 0, 0, 0, 0x0213)  # no move, resize, activation or owner reorder
+
+
+def workspace_active(window):
+    if QApplication.applicationState() != Qt.ApplicationActive:
+        return False
+    active = QApplication.activeWindow()
+    while active is not None:
+        if active is window or active is window.timeline.marker_hover.popup:
+            return True
+        active = active.parentWidget()
+    # Qt can clear activeWindow when a no-focus tool closes while the app stays active.
+    return QApplication.activeWindow() is None
+
+
 class HoverHeaders(QObject):
     def __init__(self, chrome):
         super().__init__(chrome.w)
         self.chrome = chrome
         self.w = chrome.w
-        self.read = self.auto_ruler = False
+        self.read = self.pinned = self.auto_ruler = False
         # Top-level translucent surfaces composite above the native OpenGL/Direct3D video windows.
         self.top = overlay(self.w)
         self.ruler = overlay(self.w)
@@ -138,6 +175,7 @@ class HoverHeaders(QObject):
         self.reposition = QTimer(self)
         self.reposition.setSingleShot(True)
         self.reposition.timeout.connect(self.position_visible)
+        QApplication.instance().applicationStateChanged.connect(self.application_focus_changed)
         self.pointer_surfaces=(self.w.timeline_panel,self.w.timeline_panel.widget(),self.w.timeline,
                                self.w.transport_widget,self.w.transport_widget.widget(),self.ruler)
         self.hover_surfaces=(self.w,self.w.viewer_workspace,self.w.viewer_workspace.content,
@@ -145,6 +183,10 @@ class HoverHeaders(QObject):
         for widget in self.hover_surfaces:
             widget.setAttribute(Qt.WA_Hover)
             widget.installEventFilter(self)
+
+    def application_focus_changed(self, state):
+        if isValid(self.w):
+            self.update_hover()
 
     def position_visible(self):
         for host, rect in zip((self.top,self.ruler),self.geometries()):
@@ -207,18 +249,19 @@ class HoverHeaders(QObject):
 
     def configure(self, read, simple):
         c = self.chrome
-        if read != self.read:
-            self.read = read
+        pinned = read and self.w.preferences.get('pin_read_bars', False)
+        mode_changed = read != self.read
+        if mode_changed or pinned != self.pinned:
+            self.read, self.pinned = read, pinned
             self.reserve_top(0)
-            if read:
-                self.top.layout().addWidget(c.top)
-            else:
-                self.top.hide()
-                c.top_slot.layout().addWidget(c.top)
-            c.combine_reader_header(read)
+            self.top.hide()
+            slot = self.top if read and not pinned else c.top_slot
+            slot.layout().addWidget(c.top)
+            if mode_changed:
+                c.combine_reader_header(read)
             c.top.show()
-        c.bar.setVisible(not read and not self.w.video_fullscreen)
-        auto_ruler=(read or simple) and not c.collapsed
+        c.bar.setVisible((not read or pinned) and not self.w.video_fullscreen)
+        auto_ruler=(read or simple) and not pinned and not c.collapsed
         if auto_ruler != self.auto_ruler:
             self.auto_ruler = auto_ruler
             self.hide_docked_ruler()
@@ -277,8 +320,7 @@ class HoverHeaders(QObject):
         if host.geometry()!=rect: host.setGeometry(rect)
         if not host.isVisible():
             host.setWindowOpacity(0)
-            host.show()
-            host.raise_()
+            show_overlay(host)
             offset = QPoint(0,18 if host is self.ruler else -18)
             slide_in(host.layout().itemAt(0).widget(),offset,host)
             self.reposition.start(0)
@@ -286,7 +328,7 @@ class HoverHeaders(QObject):
             motion.play()
 
     def show_reader(self):
-        if not self.read or self.w.video_fullscreen: return
+        if not self.read or self.pinned or self.w.video_fullscreen: return
         if not self.chrome.side_motion.paths:
             self.reserve_top(self.chrome.top.height() if self.narrow_header() else 0)
         first,_=self.geometries()
@@ -298,28 +340,22 @@ class HoverHeaders(QObject):
         tracking=(self.read or self.auto_ruler) and w.isVisible() and not w.isMinimized() and not w.video_fullscreen
         if tracking and not self.timer.isActive(): self.timer.start()
         elif not tracking: self.timer.stop()
-        if not tracking or QApplication.activeModalWidget():
+        if tracking and not QApplication.activeModalWidget() and QApplication.activePopupWidget():
+            self.highlight()
+            return
+        polling = point is None
+        if polling: point=QCursor.pos()
+        hit = QApplication.topLevelAt(point) if tracking else None
+        surfaces = (w, self.top, self.ruler, w.timeline_panel.window(), w.transport_widget.window())
+        if hit not in surfaces or QApplication.activeModalWidget():
             self.highlight()
             for frame in (self.top,self.ruler): frame.hide()
             self.reserve_top(0)
             self.hide_docked_ruler()
             return
-        if QApplication.activePopupWidget():
-            self.highlight()
+        # A floating strip appearing during a drag can take capture from the timeline.
+        if polling and (QApplication.mouseButtons() or w.timeline.gesture or w.timeline.external_scrubbing):
             return
-        if point is None:
-            # A floating strip appearing during a drag can take capture from the timeline.
-            if QApplication.mouseButtons() or w.timeline.gesture or w.timeline.external_scrubbing:
-                return
-            active=QApplication.activeWindow()
-            if not w.isActiveWindow() and active not in (self.top,self.ruler,w.timeline_panel,w.transport_widget) and (
-                    active is None or active is not w.timeline.marker_hover.popup):
-                self.highlight()
-                for frame in (self.top,self.ruler): frame.hide()
-                self.reserve_top(0)
-                self.hide_docked_ruler()
-                return
-            point=QCursor.pos()
         first,bar=self.geometries()
         def keep(host):
             grab=w.mouseGrabber()
@@ -331,12 +367,21 @@ class HoverHeaders(QObject):
             approach=QRect(area.mapToGlobal(QPoint()),area.size())
             approach.setHeight(min(approach.height(),first.height()+8))
             reader_hover=approach.contains(point)
-        if self.read and (reader_hover or self.top.isVisible() and self.chrome.side_motion.paths):
+        client = w.geometry()
+        over_title = (client.left() <= point.x() <= client.right()
+                      and w.frameGeometry().top() <= point.y() < client.top())
+        if self.read and not self.pinned and (reader_hover or over_title or self.top.isVisible() and self.chrome.side_motion.paths):
             self.show_reader()
         else:
             self.conceal_top()
         transport=self.transport_rect()
         over_controls=(bar.contains(point) or transport.contains(point) or self.over_separator(point,bar,transport))
+        if self.ruler_docked:
+            # Docking the ruler moves it below the edge that triggered it.
+            over_controls = over_controls or bar.translated(0,-bar.height()).contains(point)
+        if self.pinned:
+            docked_bar = self.chrome.timeline_bar
+            over_controls = over_controls or docked_bar.rect().contains(docked_bar.mapFromGlobal(point))
         available=w.timeline_panel.isVisible() and not w.timeline.marker_hover.covers(point)
         if self.read and available:
             timeline=QRect(w.timeline.mapToGlobal(QPoint()),w.timeline.size())
@@ -354,7 +399,7 @@ class HoverHeaders(QObject):
         if obj in self.hover_surfaces and (self.auto_ruler or self.read):
             if event.type() in (QEvent.Enter,QEvent.HoverMove) and not QApplication.mouseButtons():
                 if not self.w.timeline.gesture and not self.w.timeline.external_scrubbing:
-                    self.update_hover(obj.mapToGlobal(event.position().toPoint()))
+                    self.update_hover(event.globalPosition().toPoint())
             elif event.type()==QEvent.Leave:
                 self.update_hover()
         if event.type() in (QEvent.Move,QEvent.Resize,QEvent.LayoutRequest):

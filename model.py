@@ -9,7 +9,8 @@ import json
 import uuid
 from pathlib import Path
 from track_edits import selected_tracks
-from drawing import DrawingKey, load_keys, slice_keys, remove_key_range, insert_keys, relocate_keys, resize_key
+from drawing import DrawingKey, load_keys, slice_keys, remove_key_range, relocate_keys, resize_key
+from timeline_annotations import Annotations
 
 RATE = 48000
 CHANNELS = 2
@@ -17,7 +18,7 @@ SAMPLE_BYTES = 4
 
 def project_fields(items):
     # Older project readers reject unknown Segment fields even when they are false.
-    return {key:value for key,value in items if key not in ('reversed','warp') or value}
+    return {key:value for key,value in items if key not in ('reversed','warp','retained_sources') or value}
 
 def project_version(state,media,review,*,all_media=False):
     segments=state.all_segments
@@ -30,7 +31,7 @@ def project_version(state,media,review,*,all_media=False):
     if state.marker_names: return 17
     if state.second_track is not None or not state.track_info.audio_enabled or review.get('reference_track'): return 16
     if len(review.get('references',[]))>1: return 15
-    used=media.keys() if all_media else {s.media for s in segments}
+    used=media.keys() if all_media else set(state.source_keys)
     if review.get('reference_cadence') or any(m.get('cadence') for k,m in media.items() if k in used): return 14
     if any(m.get('has_video') is False for m in media.values()): return 13
     return 12 if state.frame_markers else 11
@@ -124,7 +125,6 @@ class State:
     flip_v: bool = False
     audio_segments: tuple[Segment, ...] | None = None
     drawings: tuple[DrawingKey, ...] = ()
-    drawings_linked: bool = True
     frame_markers: tuple[int, ...] = ()
     track_info: TrackInfo = TrackInfo()
     second_track: MediaTrack | None = None
@@ -135,6 +135,7 @@ class State:
     gamma: float = 0.
     gamma_enabled: bool = True
     bypassed_exposures: tuple[tuple[str, float], ...] = ()
+    retained_sources: tuple[str, ...] = ()
 
     @property
     def visible_gamma(self):
@@ -170,6 +171,11 @@ class State:
 
     @property
     def all_segments(self): return tuple(seg for track in self.tracks for seg in track.segments+track.audio)
+
+    @cached_property
+    def source_keys(self):
+        used = (seg.media for seg in self.all_segments if seg.media is not None)
+        return tuple(dict.fromkeys((*used, *self.retained_sources)))
 
     @property
     def independent_ends(self): return any(track.video_length != track.audio_length for track in self.tracks)
@@ -278,7 +284,7 @@ class Document:
         self.project_path = None
 
     def signature(self, *, fps=None):
-        return (self.state.tracks, self.fps if fps is None else fps, self.state.drawings, self.state.drawings_linked, self.state.frame_markers, self.state.marker_names, self.state.marker_notes, self.state.marker_styles, self.state.gamma, self.state.gamma_enabled, self.state.bypassed_exposures, json.dumps(self.review,sort_keys=True))
+        return (self.state.tracks, self.fps if fps is None else fps, self.state.drawings, self.state.frame_markers, self.state.marker_names, self.state.marker_notes, self.state.marker_styles, self.state.gamma, self.state.gamma_enabled, self.state.bypassed_exposures, self.state.retained_sources, json.dumps(self.review,sort_keys=True))
 
     def marker_target_ranges(self, frame=None):
         state = self.state
@@ -337,7 +343,7 @@ class Document:
         return self.commit('Modifier le commentaire', replace(state, marker_notes=tuple(sorted(notes)),
                            marker_styles=tuple(sorted(formats.items()))))
 
-    def set_marker_ranges(self, frame, ranges, *, draft=None):
+    def set_marker_ranges(self, frame, ranges, *, draft=None, follow_position=False):
         state = self.state
         if not ranges or (frame is not None and frame not in state.frame_markers):
             return False
@@ -361,9 +367,16 @@ class Document:
             if name: labels[start] = name
             if runs: styles[start] = runs
             if text or duration>1: notes[start] = duration,text
-        return self.commit('Modifier les plages du marqueur',replace(state,frame_markers=tuple(sorted(frames)),
+        position=next(iter(ranges)) if follow_position and state.position==frame else state.position
+        return self.commit('Modifier les plages du marqueur',replace(state,position=position,frame_markers=tuple(sorted(frames)),
                     marker_names=tuple(sorted(labels.items())),marker_styles=tuple(sorted(styles.items())),
                     marker_notes=tuple((f,d,body) for f,(d,body) in sorted(notes.items()))))
+
+    def resize_marker(self, source, start, end):
+        state=self.state
+        if not 0<=start<end<=state.length or (start!=source and start in state.frame_markers):
+            return False
+        return self.set_marker_ranges(source,{start:end-start},follow_position=True)
 
     def rename_marker(self, frame, name):
         if frame not in self.state.frame_markers:
@@ -413,13 +426,17 @@ class Document:
         self.active_track_id=identity if identity in chosen else self.selected_track_ids[0]
 
     def clipboard_state(self):
-        return self.clipboard,self.audio_clipboard,self.drawing_clipboard,self.drawing_clipboard_length
+        return self.clipboard,self.audio_clipboard,self.drawing_clipboard,self.drawing_clipboard_length,self.marker_clipboard
+
+    def restore_clipboard(self, clipboard):
+        self.clipboard,self.audio_clipboard,self.drawing_clipboard,self.drawing_clipboard_length,self.marker_clipboard = clipboard
 
     def clear_clipboard(self):
         self.clipboard = ()
         self.audio_clipboard = ()
         self.drawing_clipboard = ()
         self.drawing_clipboard_length = 0
+        self.marker_clipboard = ()
         self.track_clipboards = {}
 
     def add_media_track(self):
@@ -531,12 +548,16 @@ class Document:
         if not segments: return 0
         self.clipboard=segments
         self.audio_clipboard=tuple(seg for a,b in ranges for seg in slice_window(self.state.audio,a,b)) if include_audio else ()
-        keys=[]; length=0
+        annotations=Annotations.from_state(self.state)
+        keys=[]; markers=[]; length=0
         for a,b in ranges:
-            if self.state.drawings_linked: keys.extend(slice_keys(self.state.drawings,a,b,length-a))
+            block=annotations.slice(a,b,length-a)
+            keys.extend(block.drawings)
+            markers.extend(block.markers)
             length+=b-a
         if not include_audio and length: self.audio_clipboard=(Segment(None,0,length),)
         self.drawing_clipboard=tuple(keys)
+        self.marker_clipboard=tuple(markers)
         self.drawing_clipboard_length=length
         return sum(s.length for s in self.clipboard)
 
@@ -557,7 +578,8 @@ class Document:
         segs = compact(slice_segments(self.state.segments,0,a)+slice_segments(self.state.segments,b,self.state.length))
         audio = compact(slice_segments(self.state.audio,0,a)+slice_segments(self.state.audio,b,self.state.length))
         length = max(sum(s.length for s in segs),sum(s.length for s in audio))
-        return self.commit(label,replace(self.state,drawings=remove_key_range(self.state.drawings,a,b,True) if self.state.drawings_linked else self.state.drawings,segments=segs,audio_segments=audio,position=min(a,max(0,length-1)),selection=None,loop_range=None))
+        state=Annotations.from_state(self.state).remove(a,b,True).apply(self.state)
+        return self.commit(label,replace(state,segments=segs,audio_segments=audio,position=min(a,max(0,length-1)),selection=None,loop_range=None))
 
     @selected_tracks
     def paste(self, include_audio=True):
@@ -565,7 +587,9 @@ class Document:
         at = max(0,min(self.state.position,self.state.length))
         size = sum(s.length for s in self.clipboard)
         segs = compact(slice_window(self.state.segments,0,at)+self.clipboard+slice_segments(self.state.segments,at,self.state.length))
-        return self.commit('Coller les images',replace(self.state,drawings=insert_keys(self.state.drawings,at,size,self.drawing_clipboard) if self.state.drawings_linked else self.state.drawings,segments=segs,audio_segments=compact(slice_window(self.state.audio,0,at)+((self.audio_clipboard or self.clipboard) if include_audio else (Segment(None,0,size),))+slice_segments(self.state.audio,at,self.state.length)),selection=(at,at+size),loop_range=None))
+        block=Annotations(self.drawing_clipboard,self.marker_clipboard)
+        state=Annotations.from_state(self.state).insert(at,size,block).apply(self.state)
+        return self.commit('Coller les images',replace(state,segments=segs,audio_segments=compact(slice_window(self.state.audio,0,at)+((self.audio_clipboard or self.clipboard) if include_audio else (Segment(None,0,size),))+slice_segments(self.state.audio,at,self.state.length)),selection=(at,at+size),loop_range=None))
 
     @selected_tracks
     def append_media(self, items):
@@ -580,6 +604,19 @@ class Document:
     def add_sources_to_track(self, identity, keys, destination=None):
         if any(key not in self.media for key in keys): return False
         return self.insert_track_sources(identity,[self.media[key] for key in keys],destination)
+
+    def add_library_sources(self, items, *, adopt_rate=False):
+        if not items: return False
+        rate = Fraction(items[0]['fps']) if adopt_rate else self.fps
+        if any(Fraction(item['fps']) != rate or item['frames'] <= 0 for item in items): return False
+        existing = set(self.state.source_keys)
+        added = tuple(dict.fromkeys(item['id'] for item in items if item['id'] not in existing))
+        if not added: return False
+        baseline = self.signature(fps=rate) if adopt_rate and not self.dirty else None
+        for item in items: self.media.setdefault(item['id'], item)
+        self.fps = rate
+        if baseline is not None: self.saved_signature = baseline
+        return self.commit('Ajouter des médias', replace(self.state, retained_sources=self.state.retained_sources + added))
 
     def insert_track_sources(self,identity,items,destination=None,*,adopt_rate=False):
         tracks = self.state.tracks
@@ -597,11 +634,11 @@ class Document:
                       for item,segment in zip(items,audio))
         updated = insert_track_media(target, at, video, audio)
         state = with_tracks(self.state, tuple(updated if t.info.id == identity else t for t in tracks))
-        if len(tracks) == 1 and state.drawings_linked and state.drawings:
+        if len(tracks) == 1 and (state.drawings or state.frame_markers):
             extra = updated.length - target.length
             if extra:
                 filled = sum(segment.length for segment in video) - extra
-                state = replace(state, drawings=insert_keys(state.drawings, at + filled, extra, ()))
+                state = Annotations.from_state(state).insert(at+filled,extra).apply(state)
         if not self.commit('Ajouter des médias', replace(state, position=at, selection=None, selected_clips=(), loop_range=None)): return False
         for item in items: self.media.setdefault(item['id'],item)
         self.select_track(identity)
@@ -619,7 +656,9 @@ class Document:
             block=(replace(block[0],cut_before=True),)+block[1:]
             if right: right=(replace(right[0],cut_before=True),)+right[1:]
             return compact(slice_window(segs,0,at)+block+right)
-        return self.commit('Dupliquer le média',replace(self.state,drawings=insert_keys(self.state.drawings,at,end-start,slice_keys(self.state.drawings,start,end,-start)) if self.state.drawings_linked else self.state.drawings,segments=insert(self.state.segments),audio_segments=insert(self.state.audio),position=at,selection=(at,at+end-start),loop_range=None))
+        annotations=Annotations.from_state(self.state)
+        state=annotations.insert(at,end-start,annotations.slice(start,end,-start)).apply(self.state)
+        return self.commit('Dupliquer le média',replace(state,segments=insert(self.state.segments),audio_segments=insert(self.state.audio),position=at,selection=(at,at+end-start),loop_range=None))
 
     @selected_tracks
     def move_range(self, start, end, destination, track='linked', leave_gap=False):
@@ -647,15 +686,16 @@ class Document:
             missing=length-sum(s.length for s in segs)
             return compact(segs+((Segment(None,0,missing),) if missing else ()))
         video,audio=pad(video),pad(audio)
-        drawings=self.state.drawings
-        if self.state.drawings_linked and track!='audio':
-            block=slice_keys(drawings,start,end,at-start)
-            rest=remove_key_range(drawings,start,end,not leave_gap)
+        state=self.state
+        if track!='audio':
+            annotations=Annotations.from_state(state)
+            rest=annotations.remove(start,end,not leave_gap)
             if filled:
-                from drawing import overlay_keys
-                drawings=overlay_keys(insert_keys(rest,at+filled,end-start-filled),block)
-            else: drawings=insert_keys(rest,at,end-start,slice_keys(drawings,start,end,-start))
-        return self.commit('Déplacer '+{'linked':'vidéo et audio','video':'la vidéo','audio':'l’audio'}[track],replace(self.state,drawings=drawings,segments=video,audio_segments=audio,position=at,selection=None,loop_range=None))
+                rest=rest.insert(at+filled,end-start-filled).overlay(annotations.slice(start,end,at-start))
+            else:
+                rest=rest.insert(at,end-start,annotations.slice(start,end,-start))
+            state=rest.apply(state)
+        return self.commit('Déplacer '+{'linked':'vidéo et audio','video':'la vidéo','audio':'l’audio'}[track],replace(state,segments=video,audio_segments=audio,position=at,selection=None,loop_range=None))
 
     def snap_destination(self,frame,track='video'):
         frame=max(0,min(int(frame),self.state.length)); at=0
@@ -721,13 +761,58 @@ class Document:
         fields={'segments':changed,'audio_segments':self.state.audio} if track=='video' else {'audio_segments':changed}
         return self.commit('Mute '+track,replace(self.state,**fields))
 
+    def delete_track_range(self,start,end,track,linked=True):
+        if track == 'audio': return self.delete_audio_range(start, end)
+        target = self.active_track
+        if track != 'video' or not 0 <= start < end <= self.state.length: return False
+        picture = slice_segments(target.segments, start, end)
+        removed = tuple(seg.media for seg in picture if seg.media is not None)
+        if not removed: return False
+        right = slice_segments(target.segments, end, target.video_length)
+        video = compact(slice_segments(target.segments, 0, start) + right)
+        if video and video[-1].media is None:
+            video = video[:-1]
+        audio = target.audio
+        middle = slice_segments(audio, start, end)
+        def silent(seg):
+            return seg.media is None or self.media.get(seg.media, {}).get('has_audio') is False
+        def source_spans(segments):
+            return compact(tuple(Segment(seg.media, seg.start, seg.end, reversed=seg.reversed) for seg in segments))
+        if linked and (all(silent(seg) for seg in middle) or source_spans(middle) == source_spans(picture)):
+            tail = slice_segments(audio, end, target.audio_length)
+            aligned = 0
+            for sound, image in zip(source_spans(tail), source_spans(right)):
+                if (sound.media != image.media or sound.reversed != image.reversed
+                        or sound.media is not None and sound.source_frame(0) != image.source_frame(0)):
+                    break
+                aligned += min(sound.length, image.length)
+                if sound.length != image.length: break
+            independent = slice_segments(tail, aligned, target.audio_length)
+            gap = (Segment(None, 0, end-start),) if independent else ()
+            audio = compact(slice_segments(audio, 0, start) + slice_segments(tail, 0, aligned) + gap + independent)
+            if audio and audio[-1].media is None: audio = audio[:-1]
+        elif any(seg.media is not None and silent(seg) for seg in middle):
+            cleared = tuple(Segment(None, 0, seg.length) if silent(seg) else seg for seg in middle)
+            audio = compact(slice_segments(audio, 0, start) + cleared + slice_segments(audio, end, target.audio_length))
+            if audio and audio[-1].media is None: audio = audio[:-1]
+        if not video and all(silent(seg) for seg in audio): audio = ()
+        info = replace(target.info, audio_expanded=True) if not video and audio else target.info
+        edited = replace(target, info=info, segments=video, audio_segments=None if audio==video else audio)
+        tracks = tuple(edited if t.info.id == target.info.id else t for t in self.state.tracks)
+        if not edited.length and len(tracks) > 1:
+            tracks = tuple(t for t in tracks if t.info.id != target.info.id)
+        state = with_tracks(self.state, tracks)
+        if len(self.state.tracks) == 1: state = Annotations.from_state(state).remove(start, end, ripple=True).apply(state)
+        retained = tuple(dict.fromkeys((*state.retained_sources, *removed)))
+        return self.commit('Supprimer la vidéo', replace(state, retained_sources=retained,
+                           position=min(start, max(0, state.length-1)), selection=None, loop_range=None))
+
     @selected_tracks
-    def delete_track_range(self,start,end,track):
-        if track not in ('video','audio') or not 0<=start<end<=self.state.length: return False
-        segs=self.state.segments if track=='video' else self.state.audio
-        changed=compact(slice_segments(segs,0,start)+(Segment(None,0,end-start),)+slice_segments(segs,end,self.state.length))
-        fields={'segments':changed,'audio_segments':self.state.audio} if track=='video' else {'audio_segments':changed}
-        return self.commit('Supprimer '+track,replace(self.state,drawings=remove_key_range(self.state.drawings,start,end) if track=='video' and self.state.drawings_linked else self.state.drawings,**fields,position=min(start,self.state.length-1),selection=None,loop_range=None))
+    def delete_audio_range(self, start, end):
+        if not 0 <= start < end <= self.state.length: return False
+        audio = self.state.audio
+        changed = compact(slice_segments(audio, 0, start) + (Segment(None, 0, end-start),) + slice_segments(audio, end, self.state.length))
+        return self.commit('Supprimer audio', replace(self.state, audio_segments=changed, position=start, selection=None, loop_range=None))
 
     @selected_tracks
     def delete_ranges(self,ranges,label='Retirer la sélection du montage'):
@@ -741,32 +826,33 @@ class Document:
             return compact(out+slice_segments(segs,at,self.state.length))
         video=keep(self.state.segments); audio=keep(self.state.audio)
         length=max(sum(s.length for s in video),sum(s.length for s in audio))
-        drawings=self.state.drawings
-        if self.state.drawings_linked:
-            merged=[]
-            for a,b in ranges:
-                if merged and a<=merged[-1][1]: merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
-                else: merged.append((a,b))
-            for a,b in reversed(merged): drawings=remove_key_range(drawings,a,b,True)
-        return self.commit(label,replace(self.state,drawings=drawings,segments=video,audio_segments=audio,position=min(ranges[0][0],max(0,length-1)),selection=None,loop_range=None))
+        annotations=Annotations.from_state(self.state)
+        merged=[]
+        for a,b in ranges:
+            if merged and a<=merged[-1][1]: merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
+            else: merged.append((a,b))
+        for a,b in reversed(merged): annotations=annotations.remove(a,b,True)
+        return self.commit(label,replace(annotations.apply(self.state),segments=video,audio_segments=audio,position=min(ranges[0][0],max(0,length-1)),selection=None,loop_range=None))
 
     def remove_media(self,key): return self.remove_media_keys([key])
     @selected_tracks
     def remove_media_keys(self,keys):
         keys=set(keys)
-        drawings=self.state.drawings; at=0; removed=[]
+        retained=tuple(key for key in self.state.retained_sources if key not in keys)
+        if not any(seg.media in keys for seg in self.state.all_segments):
+            return self.commit('Retirer le média du montage',replace(self.state,retained_sources=retained))
+        annotations=Annotations.from_state(self.state); at=0; removed=[]
         for seg in self.state.segments:
             if seg.media in keys: removed.append((at,at+seg.length))
             at+=seg.length
-        if self.state.drawings_linked:
-            for a,b in reversed(removed): drawings=remove_key_range(drawings,a,b,True)
+        for a,b in reversed(removed): annotations=annotations.remove(a,b,True)
         video=tuple(s for s in self.state.segments if s.media not in keys)
         audio=tuple(s for s in self.state.audio if s.media not in keys)
         n=max(sum(s.length for s in video),sum(s.length for s in audio))
         def pad(segs):
             missing=n-sum(s.length for s in segs)
             return segs+((Segment(None,0,missing),) if missing else ())
-        return self.commit('Retirer le média du montage',replace(self.state,drawings=drawings,segments=pad(video),audio_segments=pad(audio),position=min(self.state.position,max(0,n-1)),selection=None,loop_range=None))
+        return self.commit('Retirer le média du montage',replace(annotations.apply(self.state),retained_sources=retained,segments=pad(video),audio_segments=pad(audio),position=min(self.state.position,max(0,n-1)),selection=None,loop_range=None))
 
     @selected_tracks
     def insert_gap(self,frames):
@@ -774,7 +860,8 @@ class Document:
         if frames<=0: return False
         at=self.snap_destination(self.state.position); n=self.state.length
         def insert(segs): return compact(slice_window(segs,0,at)+(Segment(None,0,frames),)+slice_segments(segs,at,n))
-        return self.commit('Insérer un vide',replace(self.state,drawings=insert_keys(self.state.drawings,at,frames) if self.state.drawings_linked else self.state.drawings,segments=insert(self.state.segments),audio_segments=insert(self.state.audio),position=at,selection=(at,at+frames),loop_range=None))
+        state=Annotations.from_state(self.state).insert(at,frames).apply(self.state)
+        return self.commit('Insérer un vide',replace(state,segments=insert(self.state.segments),audio_segments=insert(self.state.audio),position=at,selection=(at,at+frames),loop_range=None))
 
     def move_drawings(self,start,end,destination,*,follow_selection=True):
         keys=relocate_keys(self.state.drawings,start,end,destination,self.state.length)
@@ -836,7 +923,7 @@ class Document:
         return self.commit('Régler l’exposition', replace(state, bypassed_exposures=tuple(sorted(saved.items()))))
 
     def to_data(self, all_media=False):
-        used={s.media for s in self.state.all_segments}
+        used=set(self.state.source_keys)
         return {'format':'cadence-studio','version':self.format_version(all_media=all_media),'fps':str(self.fps),'media':[m for k,m in self.media.items() if all_media or k in used],'state':asdict(self.state,dict_factory=project_fields),'comparison':self.review,'drawing_transfer_id':self.drawing_transfer_id}
 
     def format_version(self,*,all_media=False):
@@ -875,6 +962,9 @@ class Document:
         for media in doc.media.values():
             if 'cadence' in media: media['cadence']=settings(media['cadence'])
         st = data['state']
+        retained = st.get('retained_sources', ())
+        if not isinstance(retained, (list, tuple)) or any(not isinstance(key, str) or key not in doc.media for key in retained):
+            raise ValueError('Liste de médias invalide.')
         segs = tuple(Segment(**s) for s in st['segments'])
         audio=tuple(Segment(**s) for s in st['audio_segments']) if st.get('audio_segments') is not None else None
         if data['version'] < 22 and audio is not None and sum(s.length for s in audio)!=sum(s.length for s in segs): raise ValueError('Durées audio et vidéo incohérentes.')
@@ -917,7 +1007,7 @@ class Document:
         if not -10 <= ev <= 10: raise ValueError('Exposition invalide.')
         markers=st.get('frame_markers',[])
         if not isinstance(markers,(list,tuple)) or any(type(f) is not int or not 0<=f<length for f in markers): raise ValueError('Marqueurs invalides.')
-        doc.state = State(segs,ev,max(0,min(int(st.get('position',0)),length)),tuple(sel) if sel else None,tuple(loop) if loop else None,bool(st.get("flip_h",False)),bool(st.get("flip_v",False)),audio,load_keys(st.get('drawings',[])),bool(st.get('drawings_linked',True)),tuple(sorted(set(markers))),first_info,second)
+        doc.state = State(segs,ev,max(0,min(int(st.get('position',0)),length)),tuple(sel) if sel else None,tuple(loop) if loop else None,bool(st.get("flip_h",False)),bool(st.get("flip_v",False)),audio,load_keys(st.get('drawings',[])),tuple(sorted(set(markers))),first_info,second)
         names=st.get('marker_names',())
         frames=set(markers)
         if not isinstance(names,(tuple,list)) or any(not isinstance(item,(tuple,list)) or len(item)!=2 or type(item[0]) is not int or item[0] not in frames or not isinstance(item[1],str) or not item[1].strip() for item in names):
@@ -963,7 +1053,7 @@ class Document:
                     or type(item[1]) not in (int,float) or not -10 <= item[1] <= 10):
                 raise ValueError('Exposition invalide.')
             saved[item[0]] = float(item[1])
-        doc.state = replace(doc.state, gamma=float(gamma), gamma_enabled=enabled, bypassed_exposures=tuple(sorted(saved.items())))
+        doc.state = replace(doc.state, retained_sources=tuple(dict.fromkeys(retained)), gamma=float(gamma), gamma_enabled=enabled, bypassed_exposures=tuple(sorted(saved.items())))
         clips=st.get('selected_clips') or ()
         if doc.state.selection and isinstance(clips,(list,tuple)):
             valid=tuple((key,a,b) for v in clips if isinstance(v,(list,tuple)) and len(v)==3

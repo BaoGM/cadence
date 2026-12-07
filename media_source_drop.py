@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import json
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, Qt
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QListWidget
+from PySide6.QtWidgets import QAbstractItemView, QFrame, QListWidget, QWidget
 
 from ui_text import tr
 
@@ -54,9 +55,7 @@ class MediaSourceDrops(QObject):
         return submenu
 
     def insert_library(self,payload,identity,frame,*,autoplay=False):
-        from media import prepare_batch
-        from playlist_store import folder_tree_files
-        window=self.window; panel=window.playlists_panel; doc=window.doc
+        panel=self.window.playlists_panel
         paths=payload.get('paths',[]); folder=None; records={}
         if 'node' in payload:
             entry,node=payload['node']
@@ -67,7 +66,13 @@ class MediaSourceDrops(QObject):
                 folder=node; records=panel.store.entry(entry)['folders']
             else:
                 paths=panel.store.files(entry)
-        if not paths and not folder: return
+        self.import_sources(paths,identity,frame,folder=folder,records=records,autoplay=autoplay)
+
+    def import_sources(self,paths,identity=None,frame=None,*,folder=None,records=None,autoplay=False):
+        from media import prepare_batch
+        from playlist_store import folder_tree_files
+        window=self.window; doc=window.doc
+        if window.job or not (paths or folder): return
         window.commit_exposure(); window.clip_tools.commit()
         tracks=doc.state.tracks; original_rate=doc.fps
         adopt_rate=not (doc.media or doc.project_path or doc.state.length or doc.undo_stack)
@@ -78,9 +83,14 @@ class MediaSourceDrops(QObject):
             return prepare_batch(sources,rate,progress,cancel,quality=quality,defer_audio=True)
         def success(items):
             if window.doc is not doc or doc.state.tracks!=tracks or doc.fps!=original_rate: return
-            if doc.insert_track_sources(identity,items,frame,adopt_rate=adopt_rate):
+            if identity is None:
+                if doc.add_library_sources(items,adopt_rate=adopt_rate):
+                    window.audio_jobs.set_media(doc.media.values())
+                    window.refresh()
+            elif doc.insert_track_sources(identity,items,frame,adopt_rate=adopt_rate):
                 window.install_doc(doc)
                 if autoplay:
+                    panel=window.playlists_panel
                     panel.pending_playback=doc; panel.play_timer.start()
         window.begin_media_open(paths or [folder], 'Ajout de médias',prepare,success)
 
@@ -161,4 +171,58 @@ class MediaSourceDrops(QObject):
             self.line.show()
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
+        return True
+
+
+class PanelFileDrops(QObject):
+    def __init__(self, window):
+        tabs = window.library_tabs
+        super().__init__(tabs)
+        self.window = window
+        tabs.setAcceptDrops(True)
+        tabs.tabBar().setAcceptDrops(True)
+        for widget in [tabs, *tabs.findChildren(QWidget)]:
+            if widget.acceptDrops():
+                widget.installEventFilter(self)
+        for view in tabs.findChildren(QAbstractItemView):
+            view.viewport().installEventFilter(self)
+
+    def eventFilter(self, widget, event):
+        kind = event.type()
+        if kind not in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop) or event.source() is not None:
+            return False
+        from playlist_store import VIDEO_EXTENSIONS
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        videos = [path for path in paths if Path(path).suffix.lower() in VIDEO_EXTENSIONS]
+        if not videos:
+            return False
+        window = self.window
+        tabs = window.library_tabs
+        bar = tabs.tabBar()
+        point = widget.mapToGlobal(event.position().toPoint())
+        bar_point = bar.mapFromGlobal(point)
+        on_bar = bar.rect().contains(bar_point)
+        index = bar.tabAt(bar_point) if on_bar else tabs.currentIndex()
+        if window.job or index < 0 or not event.possibleActions() & Qt.CopyAction:
+            event.ignore()
+            return True
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        if kind == QEvent.Drop:
+            videos = [path for path in videos if Path(path).is_file()]
+            if not videos: return True
+            panel = window.playlists_panel
+            if index == window.reference_tab:
+                window.add_reference_paths(videos)
+            else:
+                tabs.setCurrentIndex(index)
+                if tabs.widget(index) is panel:
+                    tree = panel.tree
+                    item = None if on_bar else tree.itemAt(tree.viewport().mapFromGlobal(point))
+                    panel.drop_videos(videos, item)
+                elif index == 0:
+                    track = window.doc.active_track
+                    window.media_source_drops.import_sources(videos, track.info.id, track.length)
+                else:
+                    window.media_source_drops.import_sources(videos)
         return True

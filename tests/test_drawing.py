@@ -142,7 +142,7 @@ def test_text_tool_and_color_selector(window,application):
     center,r,square=d.wheel.geometry_parts(); d.wheel.drag='hue'; d.wheel.choose(center+QPointF(r*.85,0)); assert d.wheel.h==pytest.approx(0)
     d.wheel.drag='sv'; d.wheel.choose(square.bottomLeft()); assert d.wheel.color()=='#000000'
 
-def test_linked_drawing_edits_follow_video_and_can_be_detached():
+def test_linked_drawing_edits_follow_video():
     def make():
         d=Document(); d.state=State((Segment('a',0,30),),drawings=tuple(DrawingKey(i,i+1,(Mark(points=((.2,.2,1),),text=str(i)),)) for i in range(30)))
         return d
@@ -158,7 +158,6 @@ def test_linked_drawing_edits_follow_video_and_can_be_detached():
     d=make(); d.delete_track_range(4,8,'video'); follows(d)
     d=make(); d.state=replace(d.state,position=0); d.insert_gap(5); follows(d)
     d=make(); old=d.state.drawings; d.move_range(0,10,30,'audio'); assert d.state.drawings==old
-    d=make(); d.state=replace(d.state,drawings_linked=False); old=d.state.drawings; d.move_range(0,10,30); assert d.state.drawings==old
 
 
 def test_drawing_range_move_resize_collision_and_undo():
@@ -234,7 +233,7 @@ def test_drawing_timeline_gestures_and_canvas_cursor(window,application):
     drag(t.x_for(5),t.x_for(15),Qt.KeyboardModifier.AltModifier)
     assert [(k.start,k.end) for k in w.doc.state.drawings]==[(13,18),(23,26)]
     assert t.selection_track=='drawing'
-    drag(t.x_for(18),t.x_for(21),Qt.KeyboardModifier.NoModifier)
+    drag(t.x_for(18),t.x_for(21),Qt.KeyboardModifier.ControlModifier)
     assert w.doc.state.drawings[0].end==21
     drag(t.x_for(14),t.x_for(19),Qt.KeyboardModifier.ShiftModifier)
     assert w.doc.state.selection==(14,20)
@@ -247,11 +246,16 @@ def test_drawing_timeline_gestures_and_canvas_cursor(window,application):
     assert v.cursor().shape()==Qt.CursorShape.CrossCursor
 
 
-def test_link_option_saved_and_drawing_clipboard_is_track_only(window,tmp_path):
+def test_legacy_unlinked_project_and_drawing_clipboard_is_track_only(window,tmp_path):
     w=window; w.request_frame=lambda:None; mark=Mark(points=((.4,.4,1),))
     w.doc.state=replace(w.doc.state,drawings=(DrawingKey(2,5,(mark,)),)); w.refresh()
-    w.link_drawings.setChecked(False); assert not w.doc.state.drawings_linked
-    w.doc.save(tmp_path/'unlinked.cadence'); assert not Document.load(tmp_path/'unlinked.cadence').state.drawings_linked
+    data=w.doc.to_data()
+    data['state']['drawings_linked']=False
+    old=Document.from_data(data)
+    old.state=replace(old.state,position=0)
+    assert old.insert_gap(4) and old.state.drawings[0].start==6
+    old.save(tmp_path/'linked.cadence')
+    assert Document.load(tmp_path/'linked.cadence').state==old.state
     w.timeline.selection_track='drawing'; w.select(2,5); video=w.doc.state.segments; audio=w.doc.state.audio
     w.cut_selection(); assert not w.doc.state.drawings and w.doc.state.segments==video and w.doc.state.audio==audio
     w.seek(10); w.paste_selection(); assert [(k.start,k.end) for k in w.doc.state.drawings]==[(10,13)]

@@ -433,9 +433,9 @@ def test_drag_visual_and_gap_preview(prepared):
 def test_track_delete_selection_and_history(prepared,tmp_path):
     m,_=prepared; k=m['id']; d=Document(); d.media={k:m}; d.state=State((Segment(k,0,24),Segment(k,48,72)))
     original=d.state
-    assert d.delete_track_range(6,30,'video')
+    assert d.delete_track_range(6,30,'video',linked=False)
     assert d.state.length==48 and d.state.audio==original.audio
-    assert slice_segments(d.state.segments,6,30)==(Segment(None,0,24),)
+    assert d.state.segments==(Segment(k,0,6),Segment(k,54,72))
     d.undo(); assert d.state==original; d.redo()
     assert d.delete_track_range(3,40,'audio')
     assert d.state.length==48 and sum(s.length for s in d.state.audio)==48
@@ -508,7 +508,7 @@ def test_split_mute_delete_and_save(prepared,tmp_path):
     assert d.mute_range(0,24,'video'); assert not d.state.segments[0].muted
     d.mute_range(24,48,'audio'); pcm=TimelinePCM(d.state.audio,d.media,d.fps); assert pcm.read(48000,48000)==bytes(48000*4); pcm.close()
     path=tmp_path/'mute.cadence'; d.save(path); assert Document.load(path).state==d.state
-    d.delete_track_range(0,24,'video'); assert d.state.segments[0].media is None and d.state.segments[1].start==24
+    d.delete_track_range(0,24,'video'); assert len(d.state.segments)==1 and d.state.segments[0].start==24
     d.undo(); assert len(d.state.segments)==2
 
 
@@ -945,6 +945,7 @@ def test_comparison_playback_modes_sync_and_save(prepared,tmp_path,monkeypatch):
         while win.rendered_token!=win.token and time.time()<end: app.processEvents(); QTest.qWait(10)
         assert win.rendered_token==win.token and not errors,errors
     try:
+        assert not win.compare_cycle_btn.isChecked() and not win.compare_controls.isHidden()
         win.compare_cycle_btn.click(); assert win.reference_combo.isVisible() and not win.compare_swap_btn.isEnabled()
         win.seek(24); win.use_reference(m); rendered(); assert win.viewer.comparing; assert win.reference_combo.currentData()==m['id']
         assert win.windowTitle().startswith('● Cadence 2.0 -')
@@ -953,14 +954,19 @@ def test_comparison_playback_modes_sync_and_save(prepared,tmp_path,monkeypatch):
         for index,(_,mode) in enumerate(MODES):
             QTest.mouseClick(win.compare_cycle_btn,Qt.MouseButton.LeftButton); rendered()
             assert win.compare_mode.currentData()==mode and win.viewer.comparing and win.library.isHidden()
+            assert win.compare_cycle_btn.isChecked() and win.studio.compare_button.isChecked()
             image=win.viewer.cpu_preview(); h,w=win.viewer.rgb.shape[:2]
             assert (image.width(),image.height())==((w*2,h) if mode=='horizontal' else (w,h*2) if mode=='vertical' else (w,h))
             if mode=='difference': assert image.pixelColor(w//2,h//2).red()==0
         win.compare_swap_btn.click(); assert win.viewer.compare_swapped and win.compare_cycle_btn.symbol=='front_b'
         win.compare_swap_btn.click(); assert not win.viewer.compare_swapped and win.compare_swap_btn.symbol=='ab'
-        win.compare_cycle_btn.click(); rendered(); assert win.viewer.comparing and win.compare_cycle_btn.symbol=='horizontal'
-        win.compare_action.trigger(); rendered(); assert not win.viewer.comparing and win.compare_cycle_btn.symbol=='off'
+        win.compare_cycle_btn.click(); rendered(); assert not win.viewer.comparing and win.compare_cycle_btn.symbol=='off'
+        assert not win.studio.compare_button.isChecked() and not win.compare_cycle_btn.isChecked()
+        assert not win.compare_controls.isHidden()
         assert not win.compare_swap_btn.isEnabled() and win.viewer.image.width()==w
+        win.studio.compare_button.click(); rendered()
+        assert win.viewer.comparing and win.compare_cycle_btn.isChecked() and win.compare_cycle_btn.symbol=='front_a'
+        win.compare_action.trigger(); rendered(); assert not win.viewer.comparing and win.compare_cycle_btn.symbol=='off'
         win.compare_cycle_btn.click(); rendered(); assert win.viewer.compare_mode=='horizontal' and win.viewer.comparing
         win.workspaces.switch('edit'); win.show_references()
         win.compare_offset.setValue(5); rendered()

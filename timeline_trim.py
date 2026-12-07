@@ -95,17 +95,17 @@ class TimelineTrim:
         return max(length, self.preview_track.length) if self.preview_track is not None else length
 
     def start(self, event):
-        if event.modifiers() != Qt.NoModifier:
+        if event.modifiers() != Qt.ControlModifier:
             return False
         hit = self.hit(event.position())
         if hit is None:
-            self.hover(None)
             return False
         t = self.timeline
         track, lane, index, left, self.top, self.height, _ = hit
         self.plan = ClipTrim.find(track, t.media, lane, index, left, t.linked)
         if self.plan is None:
             return False
+        t.begin_pointer_drag(event)
         self.delta = 0
         self.dragged = False
         self.linked = t.linked
@@ -119,8 +119,15 @@ class TimelineTrim:
 
     def move(self, event):
         t = self.timeline
+        if not event.modifiers() & Qt.ControlModifier:
+            t.cancel_clip_drag()
+            return
         dx = t._timeline_drag.move(event.globalPosition()).x()
-        self.dragged |= abs(dx) >= 3
+        if not self.dragged and abs(dx) >= 3:
+            self.dragged = True
+            t.activate_media_row(self.top + self.height / 2)
+            if self.plan is None:
+                return
         if self.dragged:
             delta = self.plan.clamp(round(dx * t.drag_scale))
             if delta != self.delta:
@@ -138,11 +145,15 @@ class TimelineTrim:
         t = self.timeline
         self.move(event)
         plan, delta = self.plan, self.delta
+        if plan is None:
+            return
         frame = self.frame.position
         t._timeline_drag.finish()
-        t.clear_clip_drag(restore_preview=False)
+        t.clear_clip_drag(restore_preview=not self.dragged)
         if delta:
             t.mediaTrimmed.emit(plan.track.info.id, plan.lane, plan.edge.index, plan.edge.left, delta, self.linked)
+        elif not self.dragged:
+            t.mediaTrackSelected.emit(plan.track.info.id, 'toggle')
         else:
             t.mediaEdgeFocused.emit(frame)
 

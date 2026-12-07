@@ -28,6 +28,13 @@ class ContinuousDrag:
             target=QPointF(rect.center().x() if xwrap else point.x(),rect.center().y() if ywrap else point.y())
             self.pending=(target,rect,xwrap,ywrap); self.wrapped=True; self.warp(target.toPoint())
         return QPointF(self.total)
+    def scrub_frame(self, point, origin, pixels_per_frame, last_frame):
+        delta = self.move(point).x()
+        lower = -origin * pixels_per_frame
+        upper = (last_frame - origin) * pixels_per_frame
+        self.total.setX(max(lower, min(delta, upper)))
+        return max(0, min(last_frame, origin + self.total.x() / pixels_per_frame))
+
     def finish(self,restore=True):
         self.pending=None
         if self.wrapped and restore: self.warp(self.origin.toPoint())

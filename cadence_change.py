@@ -3,7 +3,8 @@ from dataclasses import replace
 from fractions import Fraction
 from bisect import bisect_right
 from model import Segment,slice_segments,compact
-from drawing import Mark,DrawingKey,slice_keys
+from drawing import Mark,DrawingKey
+from timeline_annotations import Annotations
 
 
 def rate(value):
@@ -128,43 +129,25 @@ def build_change(state,media,fps,ranges,target,mode,preserve_pitch,quality,progr
     video=transform(state.segments,True); audio=transform(state.audio,False); length=sum(s.length for s in video)
     if sum(s.length for s in audio)!=length: raise ValueError('Durées audio et vidéo incohérentes.')
     keys=[]; collision=False
-    if state.drawings_linked:
-        for key in state.drawings:
-            start=min(length-1,warp(key.start)); end=min(length,max(start+1,warp(key.end)))
-            if start<0 or start>=end: continue
-            mapped=DrawingKey(start,end,key.marks)
-            if keys and keys[-1].end>start:
-                previous=keys.pop()
-                grouped=previous.marks if collision else ((Mark(tool='group',points=((0.,0.,1.),),children=previous.marks),) if previous.marks else ())
-                if mapped.marks: grouped+=(Mark(tool='group',points=((0.,0.,1.),),children=mapped.marks),)
-                keys.append(DrawingKey(previous.start,max(previous.end,end),grouped))
-                collision=True
-            else: keys.append(mapped); collision=False
-    else: keys=list(slice_keys(state.drawings,0,length))
+    for key in state.drawings:
+        start=min(length-1,warp(key.start)); end=min(length,max(start+1,warp(key.end)))
+        if start<0 or start>=end: continue
+        mapped=DrawingKey(start,end,key.marks)
+        if keys and keys[-1].end>start:
+            previous=keys.pop()
+            grouped=previous.marks if collision else ((Mark(tool='group',points=((0.,0.,1.),),children=previous.marks),) if previous.marks else ())
+            if mapped.marks: grouped+=(Mark(tool='group',points=((0.,0.,1.),),children=mapped.marks),)
+            keys.append(DrawingKey(previous.start,max(previous.end,end),grouped))
+            collision=True
+        else: keys.append(mapped); collision=False
     def selection(value):
         if value is None: return None
         a,b=map(warp,value); return (a,b) if a<b else None
-    new=replace(state,segments=video,audio_segments=audio,drawings=tuple(keys),position=min(length,warp(state.position)),selection=selection(state.selection),loop_range=selection(state.loop_range),frame_markers=tuple(sorted(set(min(length-1,warp(f)) for f in state.frame_markers))))
-    names={}
-    for frame,name in state.marker_names:
-        dest=min(length-1,warp(frame))
-        if dest>=0:
-            names.setdefault(dest,[]).append(name)
-    from review_format import text_units
-    styles=dict(state.marker_styles)
-    warped_styles={}
-    notes={}
-    for frame,duration,text in state.marker_notes:
-        dest=min(length-1,warp(frame))
-        if dest<0: continue
-        end=min(length,max(dest+1,warp(frame+duration)))
-        previous,texts=notes.get(dest,(1,[]))
-        if text and text not in texts:
-            if frame in styles:
-                offset=sum(text_units(value)+2 for value in texts)
-                warped_styles.setdefault(dest,[]).extend((a+offset,b+offset,mask) for a,b,mask in styles[frame])
-            texts.append(text)
-        notes[dest]=(max(previous,end-dest),texts)
-    return replace(new,marker_names=tuple((f,' / '.join(dict.fromkeys(labels))) for f,labels in sorted(names.items())),
-                   marker_styles=tuple((f,tuple(runs)) for f,runs in sorted(warped_styles.items())),
-                   marker_notes=tuple((f,d,'\n\n'.join(texts)) for f,(d,texts) in sorted(notes.items()))),updated
+    new=replace(state,segments=video,audio_segments=audio,position=min(length,warp(state.position)),selection=selection(state.selection),loop_range=selection(state.loop_range))
+    markers=[]
+    for marker in Annotations.from_state(state).markers:
+        start=min(length-1,warp(marker.start))
+        end=min(length,max(start+1,warp(marker.end))) if marker.text or marker.end-marker.start>1 else start+1
+        if start>=0:
+            markers.append(replace(marker,start=start,end=end))
+    return Annotations(tuple(keys),tuple(markers)).apply(new),updated

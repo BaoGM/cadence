@@ -30,7 +30,7 @@ def preferred_renderer(data):
 DEFAULT_SCRUB_PIXELS = 25.
 
 def defaults(registry, layout='QWERTY'):
-    return dict(format='cadence-shortcuts',version=1,shortcut_defaults_revision=REVISION,keyboard_layout=layout,shortcut_profiles={},shortcuts={key:physical_shortcut(value[1],layout) for key,value in registry.items()},canvas=default_canvas(),scrub_pixels=DEFAULT_SCRUB_PIXELS,language='fr',clear_cache_on_exit=True,preview_quality='native',scrub_audio=True,tooltips=False,marker_comments_hover=True,auto_update_check=True,update_previews=True,video_renderer=default_renderer(),video_renderer_version=2,ram_cache_mb=default_cache_mb())
+    return dict(format='cadence-shortcuts',version=1,shortcut_defaults_revision=REVISION,keyboard_layout=layout,shortcut_profiles={},shortcuts={key:physical_shortcut(value[1],layout) for key,value in registry.items()},canvas=default_canvas(),scrub_pixels=DEFAULT_SCRUB_PIXELS,language='fr',clear_cache_on_exit=True,preview_quality='native',scrub_audio=True,tooltips=False,pin_read_bars=False,marker_comments_hover=True,auto_update_check=True,update_previews=True,video_renderer=default_renderer(),video_renderer_version=2,ram_cache_mb=default_cache_mb())
 
 def validate(data,registry):
     if not isinstance(data,dict) or data.get('format')!='cadence-shortcuts' or data.get('version')!=1: raise ValueError('Format de raccourcis incompatible.')
@@ -109,6 +109,7 @@ def validate(data,registry):
     result['preview_quality']=quality if quality in ('native','480p','720p','1080p','4k') else 'native'
     result['scrub_audio']=data.get('scrub_audio',True) is not False
     result['tooltips']=data.get('tooltips',False) is True
+    result['pin_read_bars']=data.get('pin_read_bars',False) is True
     result['marker_comments_hover']=data.get('marker_comments_hover',True) is not False
     result['auto_update_check']=data.get('auto_update_check',True) is not False
     result['update_previews']=data.get('update_previews',True) is not False
@@ -174,6 +175,7 @@ class ShortcutDialog(QDialog):
         self.clear_button=QPushButton(tr('Vider le cache maintenant')); self.clear_button.clicked.connect(self.clear_cache); self.clear_button.setEnabled(not bool(getattr(parent,'job',None))); cache_col.addWidget(self.clear_button,0,Qt.AlignmentFlag.AlignLeft)
         interface=section('Interface'); interface_col=QVBoxLayout(interface); maintenance.addWidget(interface,1)
         self.tooltips=QCheckBox(tr('Afficher les infobulles')); interface_col.addWidget(self.tooltips)
+        self.pin_read_bars=QCheckBox(tr('Toujours afficher les bandeaux en mode Lecture')); interface_col.addWidget(self.pin_read_bars)
         self.marker_comments_hover=QCheckBox(tr('Commentaires au survol des marqueurs')); interface_col.addWidget(self.marker_comments_hover)
         restore=QPushButton(tr('Restaurer l’interface')); restore.setEnabled(hasattr(parent,'workspaces')); restore.clicked.connect(self.restore_interface); interface_col.addWidget(restore,0,Qt.AlignmentFlag.AlignLeft); interface_col.addStretch()
         updates=section('Mises à jour'); updates_col=QVBoxLayout(updates); general.addWidget(updates)
@@ -284,6 +286,7 @@ class ShortcutDialog(QDialog):
         self.language.setCurrentIndex(self.language.findData(data.get('language','fr'))); self.clear_on_exit.setChecked(data.get('clear_cache_on_exit',True))
         self.preview_quality.setCurrentIndex(self.preview_quality.findData(data.get('preview_quality','native'))); self.scrub_audio.setChecked(data.get('scrub_audio',True))
         self.tooltips.setChecked(data.get('tooltips',False))
+        self.pin_read_bars.setChecked(data.get('pin_read_bars',False))
         self.marker_comments_hover.setChecked(data.get('marker_comments_hover',True))
         self.auto_update_check.setChecked(data.get('auto_update_check',True)); self.update_previews.setChecked(data.get('update_previews',True))
         self.keyboard_layout.setCurrentText(data.get('keyboard_layout','QWERTY'))
@@ -302,6 +305,7 @@ class ShortcutDialog(QDialog):
         data['language']=self.language.currentData(); data['clear_cache_on_exit']=self.clear_on_exit.isChecked()
         data['preview_quality']=self.preview_quality.currentData(); data['scrub_audio']=self.scrub_audio.isChecked()
         data['tooltips']=self.tooltips.isChecked()
+        data['pin_read_bars']=self.pin_read_bars.isChecked()
         data['marker_comments_hover']=self.marker_comments_hover.isChecked()
         data['auto_update_check']=self.auto_update_check.isChecked(); data['update_previews']=self.update_previews.isChecked()
         data['keyboard_layout']=self.keyboard_layout.currentText(); data['shortcut_profiles']=self.live_data.get('shortcut_profiles',{})
@@ -397,7 +401,7 @@ class ShortcutDialog(QDialog):
         if self.confirm_reset('Réinitialiser TOUS les raccourcis, gestes du canvas et réglages du scrub ?'):
             data=defaults(self.registry,self.keyboard_layout.currentText()); data.update(self.general_preferences()); self.populate(data)
     def general_preferences(self):
-        return dict(auto_update_check=self.auto_update_check.isChecked(),update_previews=self.update_previews.isChecked(),ram_cache_mb=self.ram_cache.value(),language=self.language.currentData(),clear_cache_on_exit=self.clear_on_exit.isChecked(),preview_quality=self.preview_quality.currentData(),scrub_audio=self.scrub_audio.isChecked(),tooltips=self.tooltips.isChecked(),marker_comments_hover=self.marker_comments_hover.isChecked(),video_renderer=self.video_renderer.currentData(),video_renderer_version=2)
+        return dict(auto_update_check=self.auto_update_check.isChecked(),update_previews=self.update_previews.isChecked(),ram_cache_mb=self.ram_cache.value(),language=self.language.currentData(),clear_cache_on_exit=self.clear_on_exit.isChecked(),preview_quality=self.preview_quality.currentData(),scrub_audio=self.scrub_audio.isChecked(),tooltips=self.tooltips.isChecked(),pin_read_bars=self.pin_read_bars.isChecked(),marker_comments_hover=self.marker_comments_hover.isChecked(),video_renderer=self.video_renderer.currentData(),video_renderer_version=2)
     def import_file(self):
         path,_=QFileDialog.getOpenFileName(self,tr('Importer les raccourcis'),'',tr('Raccourcis Cadence (*.json)'))
         if not path: return

@@ -12,11 +12,16 @@ class TransportButton(QPushButton):
         super().__init__()
         self.symbol = symbol
         self.setObjectName(name)
-        self.setFixedSize(39 if name == 'primary' else 28, 30)
+        self.setFixedHeight(30)
+        self.setMinimumWidth(24 if name == 'primary' else 19)
+        self.setMaximumWidth(39 if name == 'primary' else 28)
         self.setStyleSheet('padding:0; border:0;')
         self.clicked.connect(callback)
         self.setToolTip(tr(tip))
         self.setAccessibleName(tr(tip))
+
+    def sizeHint(self):
+        return QSize(self.maximumWidth(), self.height())
 
     def setSymbol(self, symbol):
         self.symbol = symbol

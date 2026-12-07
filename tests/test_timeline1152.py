@@ -25,7 +25,7 @@ def timeline(application):
     t.close(); t.deleteLater(); application.processEvents()
 
 
-def move_mouse(t,x,y,modifiers=Qt.KeyboardModifier.NoModifier):
+def move_mouse(t,x,y,modifiers=Qt.KeyboardModifier.ControlModifier):
     local=QPointF(x,y); global_pos=QPointF(t.mapToGlobal(local.toPoint()))
     QApplication.sendEvent(t,QMouseEvent(QEvent.Type.MouseMove,local,global_pos,Qt.MouseButton.NoButton,Qt.MouseButton.LeftButton,modifiers))
 
@@ -34,11 +34,11 @@ def move_mouse(t,x,y,modifiers=Qt.KeyboardModifier.NoModifier):
 def test_single_handle_extends_either_direction_and_undo(timeline,delta):
     t,d=timeline; original=d.state.drawings
     start=QPoint(round(t.x_for(40)),t.track_y('drawing')+2)
-    QTest.mousePress(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,start)
+    QTest.mousePress(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ControlModifier,start)
     assert t.drawing_track.mode=='extend'
     end=start+QPoint(round(delta*t.track_width()/t.span()),0)
     move_mouse(t,end.x(),end.y())
-    QTest.mouseRelease(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,end)
+    QTest.mouseRelease(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ControlModifier,end)
     key=d.state.drawings[0]
     assert (key.start,key.end)==(40+min(0,delta),41+max(0,delta))
     assert d.undo() and d.state.drawings==original
@@ -47,10 +47,10 @@ def test_single_handle_extends_either_direction_and_undo(timeline,delta):
 
 def test_single_handle_can_change_direction_before_release(timeline):
     t,d=timeline; start=QPoint(round(t.x_for(40)),t.track_y('drawing')+2)
-    QTest.mousePress(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,start)
+    QTest.mousePress(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ControlModifier,start)
     move_mouse(t,start.x()-round(10*t.track_width()/t.span()),t.track_y('drawing')+2); assert t.drawing_track.preview[0].start==30
     move_mouse(t,start.x()+round(7*t.track_width()/t.span()),t.track_y('drawing')+2); assert t.drawing_track.preview[0].start==40
-    QTest.mouseRelease(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,QPoint(start.x()+round(7*t.track_width()/t.span()),t.track_y('drawing')+2))
+    QTest.mouseRelease(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ControlModifier,QPoint(start.x()+round(7*t.track_width()/t.span()),t.track_y('drawing')+2))
     assert (d.state.drawings[0].start,d.state.drawings[0].end)==(40,48)
 
 
@@ -59,7 +59,7 @@ def test_handles_stop_at_neighbor_and_escape_cancels(timeline):
     d.state=replace(d.state,drawings=(DrawingKey(35,38,()),*d.state.drawings,DrawingKey(45,49,())))
     t.set_document(d.state,{},24); original=d.state.drawings
     start=QPoint(round(t.x_for(40)),t.track_y('drawing')+2)
-    QTest.mousePress(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,start)
+    QTest.mousePress(t,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ControlModifier,start)
     move_mouse(t,start.x()+round(15*t.track_width()/t.span()),t.track_y('drawing')+2); assert t.drawing_track.preview[1].end==45
     move_mouse(t,start.x()-round(15*t.track_width()/t.span()),t.track_y('drawing')+2); assert t.drawing_track.preview[1].start==38
     QTest.keyClick(t,Qt.Key.Key_Escape)

@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 
 from model import MediaTrack, Segment, with_tracks
+from timeline_annotations import Annotations
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,16 @@ def trim_media(document, track_id, lane, index, left, delta, linked, *, follow_e
                 return False
             tracks[i] = trim.apply(amount)
             state = with_tracks(document.state, tracks)
+            if len(tracks) == 1 and (lane == 'video' or trim.partner):
+                annotations = Annotations.from_state(state)
+                edge = trim.boundary
+                shift = -amount if left else amount
+                if shift > 0:
+                    annotations = annotations.insert(edge, shift)
+                else:
+                    start = edge if left else edge + shift
+                    annotations = annotations.remove(start, start-shift, True)
+                state = annotations.apply(state)
             if state.selected_clips and (lane == 'video' or trim.partner):
                 video_edge = trim.edge if lane == 'video' else trim.partner
                 length = video_edge.segments[video_edge.index].length

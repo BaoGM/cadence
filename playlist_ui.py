@@ -34,7 +34,6 @@ class PlaylistTree(LibraryTree):
 
 
 class PlaylistFiles(QListWidget):
-    filesDropped = Signal(list)
     playRequested = Signal(list)
 
     def __init__(self):
@@ -74,21 +73,6 @@ class PlaylistFiles(QListWidget):
         paths=[item.data(Qt.UserRole) for item in sorted(items,key=self.row)]
         data.setData(LIBRARY_MIME,json.dumps(dict(paths=paths)).encode())
         return data
-
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls(): event.acceptProposedAction()
-        else: super().dragEnterEvent(event)
-
-    def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls(): event.acceptProposedAction()
-        else: super().dragMoveEvent(event)
-
-    def dropEvent(self, event):
-        if event.mimeData().hasUrls():
-            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-            self.filesDropped.emit(paths); event.acceptProposedAction()
-        else: super().dropEvent(event)
-
 
 class PlaylistPanel(QWidget):
     scanFinished = Signal(object, object, str)
@@ -133,7 +117,6 @@ class PlaylistPanel(QWidget):
         self.files = PlaylistFiles()
         self.files.setItemDelegate(SourceRows(self.files,thumbnails=window.source_previews)); self.empty_files=EmptyHint(self.files,'')
         self.files.model().rowsMoved.connect(self.reordered)
-        self.files.filesDropped.connect(self.add_paths)
         self.files.playRequested.connect(self.open_selected_files)
         self.files.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.files.customContextMenuRequested.connect(self.files_menu)
@@ -300,9 +283,10 @@ class PlaylistPanel(QWidget):
         if not folder: self.show_files(); return
         token=id(item)
         if token in self.scans:
-            self.scans[token]=(item,refresh or self.scans[token][1])
+            _, previous_refresh, original_files = self.scans[token]
+            self.scans[token]=(item, refresh or previous_refresh, original_files)
             return
-        self.scans[token]=(item,refresh)
+        self.scans[token]=(item, refresh, self.store.files(identity, folder))
         records=self.store.entry(identity)['folders']
         def scan():
             try:
@@ -316,10 +300,13 @@ class PlaylistPanel(QWidget):
         Thread(target=scan, name='Cadence library', daemon=True).start()
 
     def folder_scanned(self,token,result,error):
-        item,refresh=self.scans.pop(token)
+        item,refresh,original_files=self.scans.pop(token)
         if not isValid(item) or item.treeWidget() is not self.tree: return
         data=item.data(0,Qt.ItemDataRole.UserRole)
         identity,folder=data
+        if self.store.files(identity,folder) != original_files:
+            self.browse(refresh=refresh,item=item)
+            return
         pending=self.pending_open==data
         if pending: self.pending_open=None
         if error:
@@ -386,8 +373,16 @@ class PlaylistPanel(QWidget):
     def add_files(self):
         if not self.w.job: self.add_paths(self.choose_files())
 
+    def drop_videos(self, paths, item=None):
+        destination = item.data(0, Qt.UserRole) if item else self.current
+        if destination and destination[0] != 'temporary':
+            if item: self.tree.setCurrentItem(item)
+            self.add_paths(paths)
+        else:
+            self.new_list(paths)
+
     def add_paths(self, paths):
-        if self.w.job or not self.current or self.current[0] == 'temporary': return
+        if self.w.job or not self.store or not self.current or self.current[0] == 'temporary': return
         paths = [p for p in paths if Path(p).is_file() and Path(p).suffix.lower() in VIDEO_EXTENSIONS]
         if not paths: return
         identity, folder = self.current

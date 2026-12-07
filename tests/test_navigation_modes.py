@@ -23,11 +23,11 @@ def test_shortcut_only_actions_cycle_and_rebind(window,application):
     for _,mode in MODES:
         QTest.keySequence(w,QKeySequence(default)); application.processEvents()
         assert w.compare_enabled.isChecked() and w.compare_mode.currentData()==mode
-    QTest.keySequence(w,QKeySequence(default)); assert w.compare_enabled.isChecked() and w.compare_mode.currentIndex()==0
+    QTest.keySequence(w,QKeySequence(default)); assert not w.compare_enabled.isChecked()
     data={**w.preferences,'shortcuts':{**w.preferences['shortcuts'],key:'Ctrl+Alt+J'}}
     w.apply_preferences(data)
-    QTest.keySequence(w,QKeySequence(default)); assert w.compare_mode.currentIndex()==0
-    QTest.keySequence(w,QKeySequence('Ctrl+Alt+J')); assert w.compare_mode.currentIndex()==1
+    QTest.keySequence(w,QKeySequence(default)); assert not w.compare_enabled.isChecked()
+    QTest.keySequence(w,QKeySequence('Ctrl+Alt+J')); assert w.compare_enabled.isChecked() and w.compare_mode.currentIndex()==0
     w.compare_media=None
 
 

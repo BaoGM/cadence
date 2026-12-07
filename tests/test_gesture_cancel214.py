@@ -42,8 +42,12 @@ def test_frame_number_without_mouse(timeline, monkeypatch):
 
 def test_transport_hover_on_button_tracks_frame(window, application):
     w = window
+    w.resize(760, 530)
+    w.move(5, 5)
     w.workspaces.switch('read')
     w.set_panel('transport', True)
+    w.activateWindow()
+    assert QTest.qWaitForWindowActive(w)
     application.processEvents()
     button = w.play_btn
     pos = button.rect().center()
@@ -89,8 +93,10 @@ def test_right_cancel_before_release_without_menu_or_undo(window, application, m
     else:
         widget=t
         if gesture=='marker':
+            mods=Qt.ControlModifier
             start=next(marker_areas(t))[2].center().toPoint()
         elif gesture=='key':
+            mods=Qt.ControlModifier
             start=QPoint(round(t.x_for(17)),t.track_y('drawing'))
         else:
             start=point(t,4)

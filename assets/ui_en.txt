@@ -947,6 +947,7 @@ Case à cocher => Checkbox
 Sens de lecture invalide. => Invalid playback direction.
 Image intermédiaire invalide. => Invalid intermediate frame.
 La durée du média a changé. => The media duration has changed.
+Toujours afficher les bandeaux en mode Lecture => Always show the bars in Playback mode
 Commentaires au survol des marqueurs => Show comments on marker hover
 Courbe temporelle => Time curve
 Original => Original

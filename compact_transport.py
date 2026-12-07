@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from PySide6.QtCore import QObject, QEvent, QPoint, Qt, QTimer
-from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QFrame, QScrollArea
+from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QBoxLayout, QFrame, QScrollArea
 
 from drag import ContinuousDrag
 
@@ -38,14 +38,23 @@ class CompactTransport(QObject):
     def update_geometry(self):
         strip = self.strip
         width = strip.width()
-        center = self.center.sizeHint()
         right = self.right.sizeHint()
         left = self.left.sizeHint()
         padding = 8 if width<550 else 15
         usable = max(1,width-2*padding)
-        self.compact = center.width()+right.width()+left.width()+10>usable
-        clipped = center.width()>usable
-        height = (68 if self.compact else 39 if self.window.height()<=620 else 48)+(5 if clipped else 0)
+        groups = self.center.layout()
+        group_minimum = sum(groups.itemAt(i).minimumSize().width() for i in range(groups.count()))
+        wrap = group_minimum + groups.spacing() * (groups.count()-1) > usable
+        direction = QBoxLayout.TopToBottom if wrap else QBoxLayout.LeftToRight
+        if groups.direction()!=direction:
+            groups.setDirection(direction)
+        center = self.center.sizeHint()
+        self.compact = wrap or center.width()+right.width()+left.width()+10>usable
+        center_width = min(center.width(),usable)
+        content_width = max(self.center.minimumSizeHint().width(),center_width)
+        clipped = content_width>usable
+        row = center.height() if self.compact else 39 if self.window.height()<=620 else 48
+        height = row + (34 if self.compact else 0) + (5 if clipped else 0)
         if strip.minimumHeight()!=height:
             strip.setFixedHeight(height)
             dock=strip.parentWidget()
@@ -53,14 +62,12 @@ class CompactTransport(QObject):
                 dock.setMinimumHeight(0)
                 dock.setMaximumHeight(16777215)
                 dock.setFixedHeight(dock.sizeHint().height())
-        row = 32 if self.compact else height
-        center_width=min(center.width(),usable)
         target=strip.mapFromGlobal(self.window.mapToGlobal(QPoint(self.window.width()//2,0))).x()
         if self.window.transport_widget.isFloating(): target=width//2
         lo=padding if self.compact else padding+left.width()
         hi=width-padding-center_width-(0 if self.compact else right.width())
         x=max(lo,min(hi,target-center_width//2))
-        self.center.resize(center.width(),row)
+        self.center.resize(content_width,row)
         self.controls.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded if clipped else Qt.ScrollBarAlwaysOff)
         self.controls.setGeometry(x,0,center_width,row+(5 if clipped else 0))
         bottom=height-32 if self.compact else (height-32)//2
@@ -82,15 +89,14 @@ class CompactTransport(QObject):
                 w = self.window
                 if self.scrub_doc is w.doc and not w.job:
                     divisor = w.viewer.scrub_pixels * (3 if event.modifiers() & Qt.ShiftModifier else 1)
-                    offset = int(self.drag.move(event.globalPosition()).x() / divisor)
-                    target = max(0, min(w.doc.state.length, self.scrub_start + offset))
-                    if offset != self.last_offset and target != w.doc.state.position:
+                    frame = self.drag.scrub_frame(event.globalPosition(), self.scrub_start, divisor, w.doc.state.length)
+                    target = self.scrub_start + int(frame - self.scrub_start)
+                    if target != w.doc.state.position:
                         if not self.scrubbing:
                             w.begin_scrub()
                             w.timeline.set_external_scrubbing(True)
                             self.scrubbing = True
                         w.seek(target, audition=True)
-                    self.last_offset = offset
                     if kind == QEvent.MouseButtonRelease:
                         self.finish_scrub(True)
                 else:
@@ -109,7 +115,6 @@ class CompactTransport(QObject):
                 child = child.parentWidget()
             self.scrub_owner, self.scrub_doc = obj, w.doc
             self.scrub_start = w.doc.state.position
-            self.last_offset = 0
             self.drag = ContinuousDrag(event.globalPosition())
             event.accept()
             return True

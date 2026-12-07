@@ -84,7 +84,7 @@ class Viewer(QWidget):
         self.panel_raster=False
         self.panel_frame=None
         self.reference_rgb=None; self.comparing=False; self.compare_mode='horizontal'; self.compare_opacity=.5; self.compare_gain=1.; self.compare_swapped=False; self.wipe_position=.5; self.wipe_image=None
-        self.rgb=None; self.image=None; self.ev=0; self.preview_gamma=0.; self.origin=None; self.base=0; self.position=0; self.loaded=False
+        self.rgb=None; self.image=None; self.ev=0; self.preview_gamma=0.; self.origin=None; self.base=0; self.position=0; self.scrub_limit=float('inf'); self.loaded=False
         self.gpu_packet=None; self._cpu_preview=None
         self.zoom=1.0; self.pan=QPointF(0,0); self.angle=0.0; self.nav=None; self.controls=default_canvas()
         from preferences import DEFAULT_SCRUB_PIXELS
@@ -320,7 +320,8 @@ class Viewer(QWidget):
             self.update(); return
         if self.origin is not None:
             divisor=self.scrub_pixels*(3 if e.modifiers()&Qt.KeyboardModifier.ShiftModifier else 1)
-            self.scrub.emit(self.base+int(self._video_drag.move(e.globalPosition()).x()/divisor))
+            frame = self._video_drag.scrub_frame(e.globalPosition(), self.base, divisor, self.scrub_limit)
+            self.scrub.emit(self.base + int(frame - self.base))
     def finish_navigation(self,restore=True):
         if self.nav: self._canvas_drag.finish(restore=restore)
         if self.origin is not None: self._video_drag.finish(restore=restore); self.scrubActiveChanged.emit(False)
@@ -387,6 +388,7 @@ class Timeline(TrackRows,QWidget):
     renameMarker=Signal(int)
     markerAdded=Signal(int)
     markerMoved=Signal(int,int)
+    markerResized=Signal(int,int,int)
     markersDeleted=Signal(int,int)
     drawingClipboardRequested=Signal(str,int,int)
     def __init__(self):
@@ -777,24 +779,33 @@ class Timeline(TrackRows,QWidget):
         self.move_span=None; self.drop_frame=None; self.ghost_x=None; self.animated_x=None
         self.drag_animation.stop(); self.clip_preview.clear(); self.finish_range_drag()
     def keyReleaseEvent(self,e):
+        if e.key()==Qt.Key_Control and not e.isAutoRepeat() and self.clip_trim.plan:
+            self.cancel_clip_drag(); e.accept(); return
         if not self.range_key_event(e,False): super().keyReleaseEvent(e)
+    def begin_pointer_drag(self,e):
+        self.setFocus()
+        self.anchor=self.frame_for(e.position().x())
+        self.drag_frame=self.raw_frame(e.position().x())
+        self.drag_scale=self.span()/self.track_width()
+        self._timeline_drag=ContinuousDrag(e.globalPosition())
     def mousePressEvent(self,e):
         self._ctrl_snapshot=None
-        if not self.clip_trim.plan and (e.modifiers() or e.button()!=Qt.LeftButton):
-            self.clip_trim.hover(None)
         if e.button()==Qt.LeftButton and self.state and e.modifiers() in (Qt.ControlModifier,Qt.ControlModifier|Qt.ShiftModifier):
             self._ctrl_snapshot=(e.position(),e.modifiers(),self.selected_clip_spans())
             if e.modifiers()&Qt.ShiftModifier and (self.simple_track_rect().contains(e.position()) if self.simple else self.media_row_at(e.position().y()) is not None):
+                self.clip_trim.hover(None)
                 e.accept(); return
+            if self.clip_trim.start(e): return
+        if not self.clip_trim.plan:
+            self.clip_trim.hover(None)
         if self.toggle_media_selection(e): return
         if self.press_media_title(e): return
         self.activate_media_row(e.position().y())
         if e.button()==Qt.MouseButton.MiddleButton and e.modifiers()&Qt.KeyboardModifier.ControlModifier:
             self.nav=(e.position().x(),self.view_start); self._timeline_drag=ContinuousDrag(e.globalPosition()); self.drag_scale=self.span()/self.track_width(); e.accept(); return
         if not self.state or not self.state.length or e.button()!=Qt.MouseButton.LeftButton: return
-        self.setFocus()
-        frame=self.frame_for(e.position().x()); self.anchor=frame; self.drag_frame=self.raw_frame(e.position().x()); self.drag_scale=self.span()/self.track_width(); self._timeline_drag=ContinuousDrag(e.globalPosition())
-        if self.clip_trim.start(e): return
+        self.begin_pointer_drag(e)
+        frame=self.anchor
         self.begin_cross_drag(e)
         if e.modifiers()&Qt.KeyboardModifier.AltModifier and e.modifiers()&Qt.KeyboardModifier.ShiftModifier:
             target=self.context_target(e.position().x(),e.position().y(),False)
@@ -820,18 +831,23 @@ class Timeline(TrackRows,QWidget):
         if getattr(self,'media_title_drag',None) is not None: return
         if self.nav:
             self.view_start=self.nav[1]-self._timeline_drag.move(e.globalPosition()).x()*self.drag_scale; self.clamp_view(); self.update(); return
-        from timeline_skin import marker_at
+        from timeline_skin import marker_at, marker_grip_at
         self.hover_point=e.position()
-        marker=marker_at(self,e.position())
+        marker=marker_at(self,e.position(),include_range=e.modifiers()==Qt.ControlModifier)
+        grip=marker_grip_at(self,e.position()) if not e.buttons() and e.modifiers()==Qt.ControlModifier else None
         if not e.buttons(): self.marker_hover.hover(marker,e.position())
         self.hover_marker=marker[0] if marker else None
-        edge = self.clip_trim.hit(e.position()) if not (marker or e.buttons() or e.modifiers()) else None
+        edge = self.clip_trim.hit(e.position()) if not (marker or grip or e.buttons()) and e.modifiers() in (Qt.NoModifier,Qt.ControlModifier) else None
         self.clip_trim.hover(edge)
-        if marker: self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if grip: self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif marker: self.setCursor(Qt.CursorShape.OpenHandCursor if e.modifiers()==Qt.ControlModifier else Qt.CursorShape.PointingHandCursor)
         elif edge: self.setCursor(Qt.CursorShape.SizeHorCursor)
         self.hover_x=e.position().x()
         if self.anchor is None: self.update(); return
-        raw=max(0,min(self.state.length,self.drag_frame+self._timeline_drag.move(e.globalPosition()).x()*self.drag_scale))
+        if self.gesture in ('scrub', 'select'):
+            raw = self._timeline_drag.scrub_frame(e.globalPosition(), self.drag_frame, 1/self.drag_scale, self.state.length-1)
+        else:
+            raw=max(0,min(self.state.length,self.drag_frame+self._timeline_drag.move(e.globalPosition()).x()*self.drag_scale))
         frame=min(self.state.length-1,int(raw)); self.ensure_visible(frame)
         if self.update_cross_drag(e,self.x_for(raw)): return
         if self.gesture in ('select','scrub'): self.gesture=self.update_range_drag(frame,e.modifiers())

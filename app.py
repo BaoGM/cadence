@@ -3,7 +3,7 @@ from __future__ import annotations
 import time as _startup_time
 _STARTUP=_startup_time.perf_counter()
 import sys
-VERSION='2.0.18'
+VERSION='2.0.23'
 if __name__=='__main__' and getattr(sys,'frozen',False) and not any(arg.startswith('--self-test') for arg in sys.argv):
     from pathlib import Path
     if sys.argv[1:2] in (['--prepare-user-update'],['--probe-user-update']):
@@ -94,7 +94,7 @@ QPushButton#primary {background:#68e0cf;color:#10221f;border:0;font-weight:700;}
 QPushButton#primary:hover {background:#91ecdd;}
 QPushButton#danger {color:#f1b3a6;}
 QToolButton:checked {background:#355558;border:1px solid #68e0cf;border-radius:4px;}
-QPushButton#transport {font-size:16px;min-width:28px;}
+QPushButton#transport {font-size:16px;}
 QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit {background:#111720;border:1px solid #354254;border-radius:5px;padding:6px;color:#dfe8f1;min-height:20px;}
 QComboBox {combobox-popup:0;}
 QComboBox::drop-down {border:0;width:18px;}
@@ -256,7 +256,9 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.viewer=Viewer(); self.viewer.scrub.connect(lambda frame:self.seek(frame,audition=True)); self.viewer.scrubStarted.connect(self.begin_scrub); self.viewer.fileDropped.connect(self.drop_paths); self.viewer.fullscreenRequested.connect(self.toggle_fullscreen); self.viewer.openRequested.connect(self.open_video)
         self.viewer_workspace=ViewerWorkspace(self,self.viewer)
         self.setCentralWidget(self.viewer_workspace)
-        transport=QHBoxLayout(); transport.setContentsMargins(0,0,0,4); transport.setSpacing(3); self.transport_center=transport
+        transport=QHBoxLayout(); transport.setContentsMargins(0,0,0,0); transport.setSpacing(2)
+        self.transport_center=QHBoxLayout(); self.transport_center.setContentsMargins(0,0,0,0); self.transport_center.setSpacing(2)
+        self.transport_center.addLayout(transport)
         self.previous_key_btn=TransportButton('first',lambda:self.drawing.navigate(-1),'transport','Clé précédente'); transport.addWidget(self.previous_key_btn)
         self.previous_frame_btn=TransportButton('previous',lambda:self.step(-1),'transport','Image précédente · ←'); transport.addWidget(self.previous_frame_btn)
         self.play_btn=TransportButton('play',self.toggle_play,'primary','Lecture / pause · Espace'); transport.addWidget(self.play_btn)
@@ -270,7 +272,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         left=QWidget(); left_row=QHBoxLayout(left); left_row.setContentsMargins(0,0,0,0); left_row.setSpacing(24); left_row.setAlignment(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
         mode_box=QWidget(); self.transport_left=QHBoxLayout(mode_box); self.transport_left.setContentsMargins(0,0,0,11); self.transport_left.setAlignment(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
         left_row.addWidget(mode_box,0,Qt.AlignmentFlag.AlignVCenter)
-        center=QWidget(); center.setLayout(transport); self.transport_buttons=center
+        center=QWidget(); center.setLayout(self.transport_center); self.transport_buttons=center
         right=QWidget(); info=QHBoxLayout(right); info.setContentsMargins(0,0,0,0); info.setSpacing(16); info.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.media_info=label('-','muted'); self.media_info.setContentsMargins(0,0,0,11); left_row.addWidget(self.media_info,0,Qt.AlignmentFlag.AlignVCenter); info.addWidget(self.volume,0,Qt.AlignmentFlag.AlignVCenter)
         self.audio_progress=label('','muted'); self.audio_progress.setContentsMargins(0,0,0,11); self.audio_progress.hide()
@@ -307,6 +309,8 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         lower_layout.addWidget(self.timeline_scroll_slot)
         self.timeline_panel=lower
         self.build_library(); self.make_panels_movable(); self.build_comparison(); self.drawing=DrawController(self)
+        from media_source_drop import PanelFileDrops
+        self.panel_file_drops=PanelFileDrops(self)
         from clip_geometry import GeometryTools
         self.clip_tools=GeometryTools(self)
         self.init_media_tracks()
@@ -394,7 +398,10 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def apply_preferences(self,data):
         previous_language=getattr(self,'preferences',{}).get('language')
         previous=getattr(self,'preferences',{}).get('preview_quality','native')
+        pin_changed = getattr(self,'preferences',{}).get('pin_read_bars',False) != data.get('pin_read_bars',False)
         self.preferences=data
+        if pin_changed and hasattr(self,'workspaces'):
+            self.studio.headers.configure(self.workspaces.mode=='read', self.timeline.simple and not self.studio.collapsed)
         from ui_style import set_tooltips_enabled
         set_tooltips_enabled(data.get('tooltips',False))
         self.timeline.marker_hover.set_enabled(data.get('marker_comments_hover',True))
@@ -634,10 +641,14 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def refresh_library(self):
         from library_style import icon,media_details,set_preview,TITLE_ROLE,DETAIL_ROLE,SYMBOL_ROLE,MEDIA_ROLE
         track=self.doc.active_track
-        signature=(self.doc.state.tracks,self.doc.active_track_id)
+        signature=(self.doc.state.tracks,self.doc.active_track_id,self.doc.state.retained_sources)
         if signature==self.library_signature: return
         self.library_signature=signature; self.playlist.clear(); self.media_list.clear(); at=0
-        for i,seg in enumerate(track.segments):
+        from model import slice_segments
+        rows=track.segments
+        if track.audio_length>track.video_length:
+            rows+=slice_segments(track.audio,track.video_length,track.audio_length)
+        for i,seg in enumerate(rows):
             key=seg.media if seg.media is not None else locate(track.audio,at)[0]
             name=self.doc.media.get(key,{}).get('name','N/A')
             item=QListWidgetItem(f'{i+1}. {name} · {seg.length} '+tr('images')); item.setData(Qt.ItemDataRole.UserRole,(at,at+seg.length))
@@ -650,7 +661,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             stamp=f'{millis//3600000:02}:{millis//60000%60:02}:{millis//1000%60:02}.{millis%1000:03}'
             item.setData(DETAIL_ROLE,stamp+' · '+f'{float(self.doc.fps):g} '+tr('i/s'))
             item.setToolTip(item.text()); self.playlist.addItem(item); at+=seg.length
-        keys=list(dict.fromkeys(s.media for s in self.doc.state.all_segments if s.media is not None))
+        keys=list(self.doc.state.source_keys)
         keys.sort(key=lambda key:not self.doc.media[key].get('has_video',True))
         for key in keys:
             media=self.doc.media[key]; details=media_details(media)
@@ -706,8 +717,6 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             self.panel_widgets()[name].setVisible(visible)
     def panel_widgets(self):
         return {'timeline':self.timeline_panel,'transport':self.transport_widget,'timecode':self.timecode_overlay,'drawing':self.drawing.panel,**({'tools':self.edit_toolbar} if hasattr(self,'edit_toolbar') else {})}
-    def set_drawings_linked(self,enabled):
-        self.doc.commit('Liaison dessins / vidéo',replace(self.doc.state,drawings_linked=bool(enabled))); self.refresh()
     def edit_drawing_timeline(self,operation,*args):
         if self.job: return
         self.pause(); self.drawing.finish()
@@ -729,10 +738,12 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             self.refresh(); self.request_frame(); self.notify('Section déplacée. Ctrl+Z pour annuler.')
     def delete_track_range(self,a,b,track):
         if self.job: return
-        self.pause(); self.commit_exposure()
-        if self.doc.delete_track_range(a,b,track):
+        self.pause(); self.commit_exposure(); self.clip_tools.commit()
+        if self.doc.delete_track_range(a,b,track,linked=self.link_tracks.isChecked()):
+            self.exp_pending=self.doc.active_track.exposure
             self.refresh(); self.request_frame()
-            self.notify('Plage supprimée sans décalage ; remplacée par N/A. Ctrl+Z pour annuler.')
+            self.notify('Élément retiré du montage. Fichier original conservé. Ctrl+Z pour annuler.' if track=='video'
+                        else 'Plage supprimée sans décalage ; remplacée par N/A. Ctrl+Z pour annuler.')
 
     def insert_gap_dialog(self):
         if self.job or not self.doc.media: return
@@ -1034,8 +1045,8 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.timeline.set_document(st,self.doc.media,self.doc.fps)
         self.sync_timeline_scroll()
         self.timeline.drawing_clipboard_length=self.doc.drawing_clipboard_length if self.doc.drawing_clipboard else 0
-        with QSignalBlocker(self.link_drawings): self.link_drawings.setChecked(st.drawings_linked)
         self.viewer.position=st.position
+        self.viewer.scrub_limit=n
         frame=max(0,min(st.position,max(0,n-1)))
         self.timecode_overlay.set_frame(st.position,n,self.doc.fps)
         self.update_media_info(frame)
@@ -1071,7 +1082,8 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.drawing.refresh()
         if self.doc.state.position!=getattr(self,'follow_position',None):
             self.timeline.ensure_visible(self.doc.state.position); self.follow_position=self.doc.state.position
-        if not self.doc.state.length: self.viewer.clear(); self.display_frame=-1; return
+        if not self.doc.state.length:
+            self.token+=1; self.comparison_pending=None; self.viewer.clear(); self.display_frame=-1; return
         frame=min(self.doc.state.position,self.doc.state.length-1)
         if self.doc.state.second_track is not None:
             from composite_media import frame_layers,canvas_size
@@ -1299,13 +1311,13 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             position,_,_=self.transport.clock(); self.doc.state=replace(self.doc.state,position=position)
             self.transport.hold(); self.timer.stop(); self.play_btn.setSymbol('play')
         elif self.transport.suspended:
-            self.transport.resume(); self.timer.start(); self.play_btn.setSymbol('pause')
+            self.transport.resume(); self.timer.start(1); self.play_btn.setSymbol('pause')
         elif self.doc.state.length:
             self.commit_exposure()
             if self.play_completed:
                 self.doc.state=replace(self.doc.state,position=(self.doc.state.selection or self.doc.state.loop_range or (0,0))[0]); self.play_completed=False
             try:
-                self.transport.start(self.doc.state,self.doc.media,self.doc.fps,self.playback_mode,1); self.play_btn.setSymbol('pause'); self.timer.start()
+                self.transport.start(self.doc.state,self.doc.media,self.doc.fps,self.playback_mode,1); self.play_btn.setSymbol('pause'); self.timer.start(1)
                 if not self.transport.has_audio_device: self.notify('Aucune sortie audio compatible : lecture vidéo seule.')
             except Exception as e: self.pause(); self.error(str(e))
     def pause(self,*args,stop_scrub=True):
@@ -1317,6 +1329,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def tick(self):
         if not self.transport.running: return
         frame,passnum,done=self.transport.clock()
+        if not done: self.timer.start(self.transport.next_tick_ms)
         # Let the pending frame complete instead of invalidating every slow decode.
         # Seeking still replaces requests immediately; playback catches up to its audio clock.
         if not done and self.rendered_token!=self.token: return

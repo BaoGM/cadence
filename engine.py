@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Qt audio transport and latest-request-wins preview decoding."""
-import threading, time, logging
+import threading, time, logging, math
 from itertools import count
 from PySide6.QtCore import QThread, Signal, QIODevice
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
-from model import RATE, sample_at, TimelinePCM
+from model import RATE, SAMPLE_BYTES, sample_at, TimelinePCM
 from media import PreviewReader, Cancelled, DecodeSuperseded, frame_cache_key
 
 def preview_source(media):
@@ -152,6 +152,12 @@ class PCMDevice(QIODevice):
         return b''.join(chunks)
     def writeData(self,data): return -1
 
+def frame_timing(samples, fps):
+    rate=float(fps)
+    frame=int(samples*rate/RATE)
+    return frame,math.ceil((frame+1)*RATE/rate)-samples
+
+
 class PlaybackSlices:
     def __init__(self,pcm,ranges,fps):
         self.pcm=pcm; self.fps=fps; self.parts=[]; self.samples=0
@@ -166,10 +172,15 @@ class PlaybackSlices:
             if a<=frame<b: return first+sample_at(frame,self.fps)-start
         return 0
 
-    def frame(self,sample):
+    def frame_timing(self,sample):
         for first,last,start,a,b in self.parts:
-            if sample<last: return min(b-1,a+int((sample-first)*float(self.fps)/RATE))
-        return self.parts[-1][4]-1
+            if sample<last:
+                frame,remaining=frame_timing(sample-first,self.fps)
+                return min(b-1,a+frame),min(last-sample,remaining)
+        return self.parts[-1][4]-1,1
+
+    def frame(self,sample):
+        return self.frame_timing(sample)[0]
 
     def read(self,start,count):
         chunks=[]
@@ -182,6 +193,7 @@ class PlaybackSlices:
 class Transport:
     def __init__(self,parent=None):
         self.slices=None
+        self.next_tick_ms=1
         self.parent=parent; self.sink=None; self.device=None; self.pcm=None; self.running=False; self.suspended=False; self.volume=.8
     def start(self,state,media,fps,mode,passes):
         self.stop()
@@ -190,8 +202,6 @@ class Transport:
         self.a,self.b,self.fps=a,b,fps
         self.start_frame=state.position if a<=state.position<b else a
         self.passes=0 if mode=='loop' else (passes if mode=='count' else 1)
-        self.started=time.perf_counter()
-        self.running=True
         from composite_media import MixedPCM
         self.pcm=MixedPCM(state,media,fps)
         ranges=state.selection_ranges()
@@ -211,26 +221,59 @@ class Transport:
             self.sink.setBufferSize(19200); self.sink.setVolume(self.volume); self.sink.start(self.device)
             self.has_audio_device=self.sink.error().value==0
             if not self.has_audio_device: self.sink.reset(); self.sink.deleteLater(); self.sink=None
+        self.started=time.perf_counter()
+        self.last_elapsed=0.
+        if self.sink:
+            self.audio_buffer=(self.sink.bufferSize() or 19200)/(RATE*SAMPLE_BYTES)
+        self.running=True
+
+    def elapsed(self):
+        now=time.perf_counter()
+        elapsed=now-self.started
+        if self.sink:
+            state=self.sink.state().name
+            if state=='StoppedState':
+                self.sink.deleteLater(); self.sink=None; self.has_audio_device=False
+            elif state!='IdleState' or not self.device.finished:
+                # The device reports completed audio blocks. Between reports the
+                # video clock runs continuously within one audio buffer of them.
+                audio=self.sink.processedUSecs()/1e6
+                bounded=max(self.last_elapsed,audio-self.audio_buffer,min(elapsed,audio+self.audio_buffer))
+                self.started+=elapsed-bounded
+                elapsed=bounded
+        self.last_elapsed=elapsed
+        return elapsed
+
     def clock(self):
         if not self.running: return self.start_frame,1,True
-        elapsed=self.sink.processedUSecs()/1e6 if self.sink else time.perf_counter()-self.started
+        elapsed=self.elapsed()
         consumed=int(elapsed*RATE)
         first=self.device.b-self.device.start
         full=self.device.b-self.device.a
         total=first+(self.passes-1)*full if self.passes else None
         done=total is not None and consumed>=total
-        if self.sink and self.device.finished and self.sink.state().name=='IdleState': done=True
-        if done: return self.b-1,max(1,self.passes),True
+        if done:
+            if self.sink:
+                drained=self.device.finished and self.sink.state().name=='IdleState'
+                done=drained or self.sink.processedUSecs()*RATE>=total*1_000_000
+            self.next_tick_ms=10
+            return self.b-1,max(1,self.passes),done
         if consumed<first:
-            frame=self.slices.frame(self.device.start+consumed) if self.slices else self.start_frame+int(consumed*float(self.fps)/RATE); p=1
+            p=1; offset=consumed; base=self.start_frame; sample=self.device.start+consumed
         else:
             left=consumed-first
-            p=2+left//full; frame=self.slices.frame(left%full) if self.slices else self.a+int((left%full)*float(self.fps)/RATE)
+            p=2+left//full; offset=left%full; base=self.a; sample=self.device.a+offset
+        if self.slices:
+            frame,remaining=self.slices.frame_timing(sample)
+        else:
+            relative,remaining=frame_timing(offset,self.fps)
+            frame=base+relative
+        self.next_tick_ms=max(1,math.ceil(min(remaining,self.device.b-sample)*1000/RATE))
         return min(self.b-1,frame),p,False
     def set_loop(self,enabled):
         if not (self.running or self.suspended): return
         if self.suspended:
-            elapsed=self.sink.processedUSecs()/1e6 if self.sink else self.held_at-self.started
+            elapsed=self.held_at-self.started
             consumed=int(elapsed*RATE)
             first=self.device.b-self.device.start
             full=self.device.b-self.device.a

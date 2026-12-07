@@ -102,10 +102,10 @@ def test_exposure_handle_does_not_select_clip_range(timeline):
         assert widget.height()==42
     p=QPoint(round(widget.x_for(key.end)),y)
     q=QPoint(round(widget.x_for(key.end+7)),y)
-    QTest.mousePress(widget,Qt.LeftButton,Qt.NoModifier,p)
-    move_pointer(widget,q,Qt.NoModifier)
+    QTest.mousePress(widget,Qt.LeftButton,Qt.ControlModifier,p)
+    move_pointer(widget,q,Qt.ControlModifier)
     assert widget.drawing_track.preview[0].end==31
-    QTest.mouseRelease(widget,Qt.LeftButton,Qt.NoModifier,q)
+    QTest.mouseRelease(widget,Qt.LeftButton,Qt.ControlModifier,q)
     assert doc.state.drawings[0].end==31 and not hits
 
 def test_marker_flag_renames_and_seeks_its_frame_in_each_view(timeline):

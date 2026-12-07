@@ -417,7 +417,7 @@ def marker_label(t, i, frame):
     return t._marker_name_map.get(frame,'')
 
 
-def marker_at(t, point):
+def marker_at(t, point, include_range=False):
     from PySide6.QtGui import QFontMetrics
     metrics = QFontMetrics(font(11))
     for index, frame, flag_area, text_area in marker_areas(t,point):
@@ -427,21 +427,78 @@ def marker_at(t, point):
             on_text = point.x() >= text_area.right()-ink_width if text_area.right()<flag_area.left() else point.x() <= text_area.left()+ink_width
             if flag_area.contains(point) or text and on_text:
                 return frame, text
+    if include_range and t.state and t.state.marker_notes:
+        bar=t.simple_track_rect()
+        top,bottom=(bar.top(),bar.bottom()) if t.simple else (0,t.marker_lane_height-1)
+        if top<=point.y()<=bottom and t.track_left()<=point.x()<t.track_right():
+            notes=t.state.marker_notes
+            if notes is not getattr(t,'_hit_marker_notes',None):
+                max_end=0
+                t._hit_marker_ends=[]
+                for start,duration,_ in notes:
+                    max_end=max(max_end,start+duration)
+                    t._hit_marker_ends.append(max_end)
+                t._hit_marker_notes=notes
+            frame=t.raw_frame(point.x())
+            index=bisect_right(notes,frame,key=lambda note:note[0])-1
+            while index>=0 and t._hit_marker_ends[index]>frame:
+                start,duration,_=notes[index]
+                if frame<start+duration:
+                    return start,marker_label(t,index,start)
+                index-=1
     return None
+
+
+def marker_grips(t, point=None):
+    if not t.state or not t.state.frame_markers:
+        return
+    y = t.simple_track_rect().bottom()-2 if t.simple else t.marker_lane_height-3
+    if point is not None and not y-5 <= point.y() <= y+2:
+        return
+    points, notes = t.state.frame_markers, t.state.marker_notes
+    if points is not getattr(t,'_grip_points',None) or notes is not t._grip_notes:
+        durations = {f:d for f,d,_ in notes}
+        edges = []
+        for start in points:
+            end = start+durations.get(start,1)
+            edges.extend(((start,start,end,'left'), (end,start,end,'right')))
+        t._grip_edges = sorted(edges)
+        t._grip_points, t._grip_notes = points, notes
+    left, right = t.track_left(), t.track_right()
+    xlo, xhi = (left,right) if point is None else (point.x()-4,point.x()+4)
+    if xhi<left or xlo>right:
+        return
+    low = bisect_left(t._grip_edges,(t.raw_frame(xlo-12),))
+    high = bisect_right(t._grip_edges,(t.raw_frame(xhi+12),float('inf')))
+    for boundary,start,end,part in t._grip_edges[low:high]:
+        x1, x2 = t.x_for(start), t.x_for(end)
+        # Separate handles on a shared boundary and keep a one-frame marker grabbable.
+        if x2-x1<8:
+            x1 = min(right-8,x1) if left<=x1<=right else x1
+            x2 = x1+8
+        x = x1+1.5 if part=='left' else x2-1.5
+        if left<=x<=right and xlo<=x<=xhi:
+            yield start,end,part,x,y
+
+
+def marker_grip_at(t, point):
+    return min(marker_grips(t,point), key=lambda grip:(abs(grip[3]-point.x()), -grip[0]), default=None)
 
 
 def markers(t, p):
     drag=t.marker_drag
     if t.state.marker_notes:
         notes=t.state.marker_notes
-        if notes is not getattr(t,'_range_source',None):
+        excluded=drag.source if drag.destination is not None else None
+        if notes is not getattr(t,'_range_source',None) or excluded!=t._range_excluded:
             ranges=[]
             for f,d,_ in notes:
-                if d<=1: continue
+                if d<=1 or f==excluded: continue
                 if ranges and f<=ranges[-1][1]:
                     ranges[-1]=(ranges[-1][0],max(ranges[-1][1],f+d))
                 else: ranges.append((f,f+d))
             t._range_source=notes
+            t._range_excluded=excluded
             t._marker_ranges=ranges
             t._marker_ends=[end for _,end in ranges]
         y=t.simple_track_rect().bottom()-2 if t.simple else t.marker_lane_height-3
@@ -471,6 +528,10 @@ def markers(t, p):
         bar=t.simple_track_rect()
         y,h=(bar.top(),bar.height()) if t.simple else (0,t.marker_lane_height-1)
         color='#ffe0b9' if drag.valid() else '#ff8b81'
+        start_x=max(t.track_left(),t.x_for(drag.destination))
+        end_x=min(t.track_right(),t.x_for(drag.end))
+        if end_x>start_x:
+            line(p,start_x,y+h-2,end_x,y+h-2,color,2)
         line(p,x,y,x,y+h,color)
         flag(p,x,y+h/2-6,12,color)
         if drag.name:

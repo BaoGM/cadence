@@ -193,8 +193,8 @@ def test_drag_media_edge_commit_once_and_cancel(timeline, side):
     left = side == 'left'
     start = point(t, 32 if left else 64) + QPoint(11 if left else -11, 0)
     end = point(t, 39 if left else 57) + QPoint(11 if left else -11, 0)
-    QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, start)
-    move_pointer(t, end, Qt.NoModifier)
+    QTest.mousePress(t, Qt.LeftButton, Qt.ControlModifier, start)
+    move_pointer(t, end, Qt.ControlModifier)
     assert t.gesture == 'trim' and t.clip_trim.delta == (7 if left else -7)
     assert doc.state is original
     preview = t.clip_trim.displayed_track(t.active_media)
@@ -208,15 +208,41 @@ def test_drag_media_edge_commit_once_and_cancel(timeline, side):
     t.grab()
     assert t.cancel_pointer_edit()
     assert t.clip_trim.preview_track is None
-    QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, end)
+    QTest.mouseRelease(t, Qt.LeftButton, Qt.ControlModifier, end)
     assert doc.state is original and not doc.undo_stack
-    QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, start)
-    move_pointer(t, end, Qt.NoModifier)
-    QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, end)
+    QTest.mousePress(t, Qt.LeftButton, Qt.ControlModifier, start)
+    move_pointer(t, end, Qt.ControlModifier)
+    QTest.mouseRelease(t, Qt.LeftButton, Qt.ControlModifier, end)
     assert len(doc.undo_stack) == 1 and doc.state.segments[0] == original.segments[0]
     assert doc.state.segments[-1] == original.segments[-1]
     assert next(s for s in doc.state.segments if s.media == 'b') == Segment('b', 7 if left else 0, 32 if left else 25)
     assert doc.undo() and doc.state == original
+
+
+def test_clip_edge_needs_ctrl_and_preserves_selection_gestures(timeline):
+    t, doc = timeline
+    edits, previews, tracks, seeks = [], [], [], []
+    t.mediaTrimmed.connect(lambda *args: edits.append(args))
+    t.trimPreviewChanged.connect(previews.append)
+    t.mediaTrackSelected.connect(lambda identity, mode: tracks.append((identity, mode)))
+    t.seek.connect(seeks.append)
+    start, end = point(t, 32) + QPoint(2, 0), point(t, 40)
+    QTest.mouseMove(t, start)
+    assert previews and previews[-1].position == 32
+    QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, start)
+    move_pointer(t, end, Qt.ControlModifier)
+    QTest.mouseRelease(t, Qt.LeftButton, Qt.ControlModifier, end)
+    assert seeks and not edits and not t.clip_trim.plan
+    tracks.clear()
+    QTest.mouseClick(t, Qt.LeftButton, Qt.ControlModifier, start)
+    assert tracks == [(t.active_media.info.id, 'toggle')] and not edits
+    QTest.mousePress(t, Qt.LeftButton, Qt.ControlModifier, start)
+    move_pointer(t, end, Qt.ControlModifier)
+    assert t.clip_trim.preview_track is not None
+    QTest.keyRelease(t, Qt.Key_Control)
+    QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, end)
+    assert not t.clip_trim.plan and t.clip_trim.preview_track is None and not edits
+    assert not doc.undo_stack
 
 
 @pytest.mark.parametrize('reverse', [False, True])

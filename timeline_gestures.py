@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QFrame
 from shiboken6 import isValid
 
 from drag import ContinuousDrag
-from timeline_skin import marker_at
+from timeline_skin import marker_at, marker_grip_at, marker_label
 
 
 class BandScrub(QObject):
@@ -76,39 +76,72 @@ class MarkerDrag(QObject):
         t = self.timeline
         kind = event.type()
         if self.source is None:
-            if kind != QEvent.MouseButtonPress or event.button() != Qt.LeftButton or event.modifiers() != Qt.NoModifier:
+            if kind != QEvent.MouseButtonPress or event.button() != Qt.LeftButton or event.modifiers() not in (Qt.NoModifier,Qt.ControlModifier):
                 return False
-            hit = marker_at(t, event.position())
-            if not hit:
-                return False
+            grip = marker_grip_at(t,event.position()) if event.modifiers()==Qt.ControlModifier else None
+            if grip:
+                self.source,self.original_end,self.part,_,_ = grip
+                self.name = marker_label(t,None,self.source)
+            else:
+                hit = marker_at(t,event.position(),include_range=event.modifiers()==Qt.ControlModifier)
+                if not hit:
+                    return False
+                self.source,self.name = hit
+                notes = t.state.marker_notes
+                i = bisect_left(notes,(self.source,))
+                duration = notes[i][1] if i<len(notes) and notes[i][0]==self.source else 1
+                self.original_end = self.source+duration
+                self.part = 'body' if event.modifiers()==Qt.ControlModifier else 'seek'
             t.setFocus(Qt.MouseFocusReason)
-            self.source, self.name = hit
-            self.points = t.state.frame_markers
+            t.marker_hover.cancel()
+            self.points,self.notes = t.state.frame_markers,t.state.marker_notes
             self.drag = ContinuousDrag(event.globalPosition())
             self.scale = t.span() / t.track_width()
             self.moved = False
+            if self.part=='seek':
+                t.begin_range_drag(self.source)
         elif kind == QEvent.MouseMove or kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             dx = self.drag.move(event.globalPosition()).x()
-            if not t.state or self.points is not t.state.frame_markers:
+            if not t.state or self.points is not t.state.frame_markers or self.notes is not t.state.marker_notes:
                 self.finish()
                 return True
             if abs(dx) >= 3:
                 self.moved = True
             if self.moved:
-                self.destination = max(0, min(t.state.length-1, self.source + round(dx*self.scale)))
-                t.ensure_visible(self.destination)
-                t.setCursor(Qt.ClosedHandCursor if self.valid() else Qt.ForbiddenCursor)
+                delta=round(dx*self.scale)
+                if self.part=='seek':
+                    frame=max(0,min(t.state.length-1,self.source+delta))
+                    t.ensure_visible(frame)
+                    if frame!=t.range_frame: t.update_range_drag(frame,event.modifiers())
+                else:
+                    if self.part=='left':
+                        self.destination=max(0,min(self.original_end-1,self.source+delta))
+                        self.end=self.original_end
+                    elif self.part=='right':
+                        self.destination=self.source
+                        self.end=max(self.source+1,min(t.state.length,self.original_end+delta))
+                    else:
+                        duration=self.original_end-self.source
+                        self.destination=max(0,min(t.state.length-duration,self.source+delta))
+                        self.end=self.destination+duration
+                    t.ensure_visible(self.end-1 if self.part=='right' else self.destination)
+                    cursor=Qt.ClosedHandCursor if self.part=='body' else Qt.SizeHorCursor
+                    t.setCursor(cursor if self.valid() else Qt.ForbiddenCursor)
             if kind == QEvent.MouseButtonRelease:
-                source, target, moved, valid = self.source, self.destination, self.moved, self.valid()
+                source,target,part,moved,valid = self.source,self.destination,self.part,self.moved,self.valid()
                 self.finish()
                 if not moved:
                     t.seek.emit(source)
-                elif valid and target != source:
+                elif valid and part=='body' and target != source:
                     t.markerMoved.emit(source, target)
+                elif valid and part in ('left','right') and (target,self.end)!=(source,self.original_end):
+                    t.markerResized.emit(source,target,self.end)
         elif kind == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
             event.accept()
             return True
         elif kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
+            self.finish()
+        elif kind == QEvent.KeyRelease and event.key()==Qt.Key_Control and not event.isAutoRepeat() and self.part!='seek':
             self.finish()
         elif kind in (QEvent.WindowDeactivate, QEvent.Hide, QEvent.FocusOut):
             self.finish()
@@ -127,6 +160,8 @@ class MarkerDrag(QObject):
 
     def finish(self):
         self.drag.finish()
+        if self.part=='seek':
+            self.timeline.finish_range_drag()
         self.source = self.destination = self.points = None
         self.timeline.unsetCursor()
         self.timeline.update()

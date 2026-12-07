@@ -1,4 +1,4 @@
-Cadence 2.0.18 - Quick guide
+Cadence 2.0.23 - Quick guide
 
 The key examples use the original QWERTY profile. The list at the end shows the active shortcuts for your layout, including your custom bindings.
 
@@ -20,7 +20,7 @@ Space plays or pauses. Left and Right step one frame in either direction. Comma 
 
 Scrub by dragging on the timeline, on empty space in its header or the playback controls, or on the video with the Pointer tool. Hold Shift on the video for finer scrubbing. Shift-drag on the timeline selects a range and displays its duration. Release the mouse before Shift to keep the range. I and O set its bounds. Escape clears the selection.
 
-In both Playback and Editing modes, the header lets you add a track, open media, save and export. In Playback mode, hover over the top of the video to reveal it. Hover over the strip just above the ruler to reveal the lower controls. Editing mode initially shows every panel. View > Playback / editing mode settings customizes each workspace. F10 opens the main menu when the key is available.
+In both Playback and Editing modes, the header lets you add a track, open media, save and export. In Playback mode, hover over the top of the video or the Windows title bar to reveal it. Hover over the strip just above the ruler to reveal the lower controls. Both areas also respond to hover while another window is active and Cadence is visible. To keep both bars visible, select “Always show the bars in Playback mode” under Options > Interface. Editing mode initially shows every panel. View > Playback / editing mode settings customizes each workspace. F10 opens the main menu when the key is available.
 
 Drag dividers to resize panels. View > Edit panel layout allows moving or detaching them. Reset panel layout restores the current mode. File > Options > Preferences > Restore interface resets both modes.
 
@@ -37,6 +37,8 @@ Click a video to select it, Ctrl-click to add or remove one and Shift-click to s
 
 Add videos or drop them onto a free playlist to keep their paths. A watched folder copies external videos and adds a suffix for duplicate filenames. Drag to reorder. Right-click to rename any list, including a subfolder, while preserving its folder name on disk. Remove from playlist keeps the file. Refresh scans the folder again. Move to Recycle Bin asks for confirmation. Replace file path locates a moved video for that list.
 
+From File Explorer, drop videos onto Playback to append them to the active track, Media to keep them as sources, or References to use them for comparison. In Library, drop them on the desired list or folder.
+
 In Media, right-click to append sources to a track. Drop them onto the track to choose a position. From Library you can also drop videos, lists or folders, including their subfolders. The insertion line shows the clip edge or the target position in a gap. In References, use the arrows or drag to reorder B sources.
 
 ----------------------------------------
@@ -46,7 +48,7 @@ Each media track holds video and audio. Add a second track with “+ Media track
 
 Double-click a track title to expand or collapse its audio. Double-click a clip to select its duration. Shift + double-click selects the whole track. Ctrl + double-click adds or removes one clip. Ctrl + Shift + double-click extends the selection from the last chosen clip through the target, inclusive. With no prior selection, it starts at the playhead. Playback and editing respect discontinuous selections.
 
-Hover over a clip edge to see its first or last frame. Drag that edge to hide or recover frames, even between adjoining clips. When you drag the left edge inward, the gap stays visible until you release it, then the clips close up. The Editing menu in the viewer header holds the link and copy options. Use Drawing or Comments below the colour swatch to open the corresponding panel. Click the active button again to close it.
+Hover over a clip edge to see its first or last frame. Hold Ctrl and drag that edge to hide or recover frames, even between adjoining clips. When you drag the left edge inward, the gap stays visible until you release it, then the clips close up. The Editing menu in the viewer header holds the link and copy options. Use Drawing or Comments below the colour swatch to open the corresponding panel. Click the active button again to close it.
 
 When audio and video are unlinked, the longer stream continues on its own. Projects saved with different audio and video lengths on the same track require Cadence 2.0.16 or a compatible version to reopen.
 
@@ -58,9 +60,9 @@ RIFE uses Vulkan. To choose a local installation of RIFE or NVIDIA NvOFFRUC, sel
 
 Hold Alt throughout a drag to move a clip or range. Add Shift to copy. In detailed view, drop on the destination track. In simplified view, drop on the track title at the left to move between tracks. Moving between tracks closes the gap on the source track. Escape cancels the drag. On the same track, “Leave a gap” preserves the original space. Dropping into a gap fills the gap before shifting later clips.
 
-On the timeline, Ctrl+C copies and Ctrl+X cuts the selection, including clips selected across separate ranges. With no selection, either command takes the current frame. Ctrl+V pastes the latest copy at the playhead. Delete removes the range. “Copy/paste audio” and the audio/video and drawings/video link options determine what follows the edit. Drawings and markers are shared across tracks. Linked drawings follow edits when both tracks are selected.
+On the timeline, Ctrl+C copies and Ctrl+X cuts the selection, including clips selected across separate ranges. With no selection, either command takes the current frame. Ctrl+V pastes the latest copy at the playhead. Delete removes the range. “Copy/paste audio” and “Audio / video linked” control audio editing. Drawings and markers follow video edits. In a two-track project, they follow edits applied to both tracks together.
 
-Right-click during a drag or drawing stroke to cancel the gesture. Otherwise, right-click a clip to split, duplicate or disable it, remove only its video or audio, or remove the entire clip and close the gap. Right-click a track title to mute the entire track, including in exports, or to reorder or remove it. Ctrl+Z undoes the edit.
+Right-click during a drag or drawing stroke to cancel the gesture. Otherwise, right-click a clip to split, duplicate or disable it, remove its video or audio, or remove the entire clip. “Delete video” shifts the following video clips left to close the gap. When audio and video are linked, the clip’s matching audio is removed with it. Right-click a track title to mute the entire track, including in exports, or to reorder or remove it. Ctrl+Z undoes the edit.
 
 The wheel zooms the timeline. Ctrl + middle-drag or the scrollbar pans horizontally. Ctrl+0 fits the timeline. Use the context menu to switch between time and frame units or simplified and detailed views. In simplified view, markers sit on the media strip and drawing keys at the bottom of the ruler.
 
@@ -75,16 +77,16 @@ Once a shape is started, Shift constrains proportions or angle, Ctrl draws from 
 
 In the viewer, the lasso selects and moves objects. Ctrl+C copies and Ctrl+X cuts those objects. Ctrl+V pastes them onto the key at the playhead. Delete removes selected objects. Color or opacity changes apply across the key. T moves all objects on the current key. Ctrl+T transforms the selection or the clip. Alt+C crops the clip. Drag a handle to resize or drag outside a corner to rotate. Shift preserves proportions or snaps rotation to 15°, Ctrl uses the center and Alt moves. Enter applies, Escape cancels. Clip framing affects exports.
 
-Drag a drawing key to move it or its handles to change its exposure. Shift-drag selects several keys. Alt-drag moves a selected key range. C copies, X cuts, V pastes, D deletes and Shift+K duplicates at the playhead. For keyboard adjustments, Tab to the timeline and press Enter to focus a key. Shift+Tab and Tab move from the key body to its handles. Left or Right moves the focused part one frame. Enter or Escape leaves this adjustment.
+Hold Ctrl and drag the body of a drawing key to move it. Hold Ctrl and drag a handle to change its duration. Shift-drag selects several keys. Alt-drag moves a selected key range. C copies, X cuts, V pastes, D deletes and Shift+K duplicates at the playhead. For keyboard adjustments, Tab to the timeline and press Enter to focus a key. Shift+Tab and Tab move from the key body to its handles. Left or Right moves the focused part one frame. Enter or Escape leaves this adjustment.
 
-S adds or removes a marker at the current frame. With a timeline selection, S or the + Marker button places a marker spanning each selected range. Hover over a flag to read its comment and scroll longer text with the wheel. This option is in Preferences > Interface. Drag its flag to move it. Right-click > Rename marker… changes its name. An empty name displays just the flag. Show drawing layer controls visibility. Gamma applies an overlay beneath the drawings, from solid black at -10 to solid white at +10. At 0 the original colours return. Click Gamma to switch the overlay off or back on. The displayed setting is used for export. Onion skins extend drawings before or after each key with decreasing opacity. A range of zero disables that side.
+S adds or removes a marker at the current frame. With a timeline selection, S or the + Marker button places a marker spanning each selected range. Hover over a flag to read its comment and scroll longer text with the wheel. This option is in Preferences > Interface. Hold Ctrl and drag the flag or the body of the marker to move it. Ctrl-drag either end of its range to resize it. Right-click > Rename marker… changes its name. An empty name displays just the flag. Show drawing layer controls visibility. Gamma applies an overlay beneath the drawings, from solid black at -10 to solid white at +10. At 0 the original colours return. Click Gamma to switch the overlay off or back on. The displayed setting is used for export. Onion skins extend drawings before or after each key with decreasing opacity. A range of zero disables that side.
 
 ----------------------------------------
 Compare A and B
 
 A is the edit. Choose References > Add B references to load one or more videos. You can also right-click a track title to use that track as B and the other as A in the preview. The export keeps the complete edit and audio mix.
 
-A/B toggles comparison. If no B source is loaded, enabling comparison opens the References tab. Ctrl+9 opens this tab at any time. Choose the B source, offset and display mode in the same place. Overlay has an opacity control and Difference has a gain control. Shift+X cycles through the modes and Alt+X swaps A and B.
+A/B turns comparison off or restores the last mode used. If no B source is loaded, enabling comparison opens the References tab. Ctrl+9 opens this tab at any time. Choose the B source, offset and display mode in the same place. Overlay has an opacity control and Difference has a gain control. In the playback controls, the mode button cycles through the six views and then turns comparison off. Shift+X cycles through the modes and Alt+X swaps A and B.
 
 Opacity adjusts Overlay, Gain amplifies differences and Reference offset aligns B in timeline frames. Drag the Wipe divider. For keyboard control, click the handle or Tab to the video and press Enter. Left and Right move the divider by 2%. Enter or Tab commits. Escape restores its initial position.
 

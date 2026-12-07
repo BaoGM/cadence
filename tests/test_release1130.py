@@ -127,6 +127,12 @@ def test_quarter_screen_and_compact_transport(application,tmp_path,monkeypatch):
                 assert w.transport_widget.width()==w.viewer_workspace.width()
                 assert w.timeline_panel.width()==w.width()
                 assert w.timeline_panel.geometry().bottom()<w.height()
+                viewport=w.compact_transport.controls.viewport()
+                buttons=(w.previous_key_btn,w.previous_frame_btn,w.play_btn,w.next_frame_btn,
+                         w.next_key_btn,w.loop_btn,w.compare_cycle_btn,w.compare_swap_btn)
+                bounds=[QRect(button.mapTo(viewport,QPoint()),button.size()) for button in buttons]
+                assert all(viewport.rect().contains(rect) for rect in bounds)
+                assert all(not rect.intersects(other) for i,rect in enumerate(bounds) for other in bounds[i+1:])
         w.resize(1360,890); application.processEvents(); QTest.qWait(20)
         assert not w.compact_transport.compact and w.transport_widget.widget().height()==48
         assert not any('Aligner les positions' in key for key in w.action_registry)

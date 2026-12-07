@@ -8,7 +8,8 @@ Cadence is a Windows video review and annotation application for animation. Its 
 - Reference sequences with side-by-side, stacked, overlay, difference and wipe comparison.
 - Drawing, text, vector shapes, selections and onion skins.
 - Non-destructive trimming, reverse playback and per-clip Time Warp with editable curves, hold, blend, optical flow, RIFE and optional NVIDIA interpolation.
-- Configurable playback and editing workspaces, movable panels and editable shortcuts.
+- Timeline markers and drawing keys follow edits across linked video tracks.
+- Configurable playback and editing workspaces, playback bars that can stay visible, and file drops to the media, reference and playlist panels.
 - Review movies, audio and studio image sequence export.
 - Screen capture, with optional system audio, microphone and input indicators.
 - Optional timeline synchronisation and drawing transfer with Blender and Maya.
@@ -19,7 +20,7 @@ Cadence is a Windows video review and annotation application for animation. Its 
 
 ## Installation
 
-Windows 10 or 11, 64-bit. The unsigned [Cadence 2.0.18 Windows release](https://github.com/BaoGM/cadence/releases/tag/v2.0.18-windows-studio2) includes an installer, a portable archive, checksums and corresponding sources.
+Windows 10 or 11, 64-bit. The unsigned [Cadence 2.0.23 Windows release](https://github.com/BaoGM/cadence/releases/tag/v2.0.23-windows-studio2) includes an installer, a portable archive, checksums and corresponding sources. [Changes since 2.0.18 (French)](docs/release-notes-2.0.23.txt).
 
 The default installation is per user. Cadence 2.0 installs alongside Windows 1.x and stores its preferences, library and cache in `%LOCALAPPDATA%/CadenceStudio-2`. For a portable copy, extract the complete archive and run `Cadence.exe`.
 

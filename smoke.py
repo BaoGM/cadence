@@ -129,7 +129,8 @@ def run(directory):
             win.grab().save(str(output/f'comparison-{mode}.png'))
             win.compare_controls.grab().save(str(output/f'buttons-{mode}.png'))
         win.compare_swap_btn.click(); assert win.viewer.compare_swapped and win.compare_cycle_btn.symbol=='front_b'
-        win.compare_cycle_btn.click(); assert win.viewer.comparing and win.viewer.compare_mode=='horizontal'
+        win.compare_cycle_btn.click(); assert not win.viewer.comparing and not win.compare_cycle_btn.isChecked()
+        win.compare_action.trigger(); assert win.viewer.comparing and win.compare_cycle_btn.symbol=='front_b'
         win.compare_action.trigger(); assert not win.viewer.comparing and not win.compare_swap_btn.isEnabled()
         win.compare_cycle_btn.click(); assert win.viewer.comparing and win.viewer.compare_mode=='horizontal'
         win.loop_btn.click(); assert win.playback_mode=='loop'
@@ -221,7 +222,7 @@ def run(directory):
         menu=win.timeline.context_menu(QPointF(win.timeline.x_for(60),35))
         assert tr('Supprimer les clés') in [a.text() for a in menu.actions()]; menu.deleteLater()
         win.studio.headers.show_reader()
-        assert win.studio.compare_button.isVisible() and not win.compare_cycle_btn.isVisible()
+        assert win.studio.compare_button.isVisible() and not win.compare_controls.isHidden() and not win.compare_cycle_btn.isChecked()
         reference_panel=(win.library.isVisible(),win.library_tabs.currentIndex())
         win.studio.compare_button.click(); app.processEvents()
         assert win.viewer.comparing and win.compare_cycle_btn.isVisible()
@@ -953,7 +954,8 @@ def check_navigation_shortcuts(window):
     toggle.trigger(); assert not window.key_step and window.next_key_btn.symbol=='last'
     for _,mode in MODES:
         cycle.trigger(); assert window.compare_enabled.isChecked() and window.compare_mode.currentData()==mode
-    cycle.trigger(); assert window.compare_enabled.isChecked() and window.compare_mode.currentIndex()==0
+    cycle.trigger(); assert not window.compare_enabled.isChecked() and not window.compare_cycle_btn.isChecked()
+    window.compare_action.trigger(); assert window.compare_enabled.isChecked() and window.compare_mode.currentData()=='front'
     window.compare_action.trigger(); assert not window.compare_enabled.isChecked()
     window.compare_mode.setCurrentIndex(0)
 

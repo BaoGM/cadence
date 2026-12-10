@@ -65,7 +65,9 @@ def test_archive_rejects_escape_and_cancel(tmp_path):
 
 
 @pytest.mark.parametrize('succeeds',[False,True])
-def test_first_start_promotes_or_falls_back(tmp_path,succeeds):
+def test_first_start_promotes_or_falls_back(tmp_path,succeeds,monkeypatch):
+    # A per-user update must run as a standard user even on an elevated build host.
+    monkeypatch.setattr('update_store.elevated_process',lambda:False)
     base=tmp_path/'Cadence.exe'; base.touch()
     store=tmp_path/'.cadence-updates'; store.mkdir()
     for version in ('1.18.6','1.18.7'):

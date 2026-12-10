@@ -13,6 +13,7 @@ from update_store import STORE, dispatch, read_state, stage, write_state
 
 @pytest.fixture
 def installation(tmp_path,monkeypatch):
+    monkeypatch.setattr('update_store.elevated_process',lambda:False)
     root=tmp_path/'Cadence portable'; root.mkdir()
     base=root/'Cadence.exe'; base.write_bytes(b'old application')
     old=root/'_internal'; old.mkdir()

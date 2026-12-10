@@ -11,6 +11,7 @@ pytestmark=pytest.mark.skipif(os.name!='nt',reason='Windows installation scope')
 def test_program_files_uses_machine_locations_not_only_environment(monkeypatch):
     import winreg
     from update_store import shared_install
+    monkeypatch.setattr('update_store.elevated_process',lambda:False)
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,r'SOFTWARE\Microsoft\Windows\CurrentVersion',0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY) as key:
         protected=Path(winreg.QueryValueEx(key,'ProgramFilesDir')[0])
     for name in ('ProgramFiles','ProgramW6432','ProgramFiles(x86)'):
@@ -22,6 +23,7 @@ def test_custom_all_users_install_in_alternate_registry_view(tmp_path,monkeypatc
     import winreg
     from update_store import shared_install
     from contextlib import nullcontext
+    monkeypatch.setattr('update_store.elevated_process',lambda:False)
     key_path=r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Cadence.Hybrid.Studio2_is1'
     visited=[]
     def open_key(hive,path,unused,access):

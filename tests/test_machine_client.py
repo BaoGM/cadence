@@ -449,9 +449,17 @@ def test_machine_watcher_restarts_with_standard_rights(gui,tmp_path,monkeypatch,
 
 
 def test_activation_rejects_user_writable_handles_and_user_build(tmp_path):
+    import csv
     import maintenance_activation as activation
     assert not activation.available(tmp_path/'Cadence.exe','2.0.8')
-    user_file=tmp_path/'CadenceMaintenanceSetup.exe'; user_file.touch()
+    # A runner's temporary directory may grant write access only to Administrators.
+    # Give the test account an explicit user ACE on this empty fixture.
+    system=Path(os.environ['SystemRoot'])/'System32'
+    identity=subprocess.check_output([system/'whoami.exe','/user','/fo','csv','/nh'])
+    sid=next(csv.reader(identity.decode('mbcs',errors='replace').splitlines()))[1]
+    assert sid.startswith('S-1-') and sid not in activation.TRUSTED
+    user_file=tmp_path/'writable.fixture'; user_file.touch()
+    subprocess.run([system/'icacls.exe',user_file,'/grant',f'*{sid}:(W)'],check=True,capture_output=True)
     with pytest.raises(PermissionError):
         with activation.protected_handle(user_file,False): pytest.fail('User file trusted')
     with activation.protected_handle(machine.install_paths()[0].parents[1],True): pass

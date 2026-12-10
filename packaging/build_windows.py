@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import argparse
+from collections import Counter
 import importlib.metadata
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 from build_inputs import SOURCE, sha256, source_identity
 from fetch_ffmpeg import EXECUTABLE_SHA256
@@ -44,6 +46,82 @@ def run(command, log, env, timeout=1800):
                                 timeout=timeout, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if result.returncode:
         raise RuntimeError(f'{log.name}: exit {result.returncode}\n' + log.read_text(encoding='utf-8', errors='replace')[-6000:])
+
+
+# Qt's floating docks require the native windowing plugin and a fresh QApplication.
+NATIVE_TESTS = {
+    'tests/test_cadence.py::test_movable_panels_and_unified_open',
+    'tests/test_studio200.py::test_edit_controls_and_inspector_toggles[floating]',
+    'tests/test_studio200.py::test_video_layout_applies_only_settled_sizes',
+}
+
+
+def test_groups(nodes):
+    if len(nodes) > 1 and NATIVE_TESTS.intersection(nodes):
+        middle = len(nodes) // 2
+        yield from test_groups(nodes[:middle])
+        yield from test_groups(nodes[middle:])
+    else:
+        yield nodes
+
+
+def case_id(node):
+    from _pytest.junitxml import bin_xml_escape, mangle_test_address
+    parts = mangle_test_address(node)
+    return '.'.join(parts[:-1]), bin_xml_escape(parts[-1])
+
+
+def run_tests(modules, directory, env):
+    pytest = [sys.executable, '-m', 'pytest', '-p', 'no:cacheprovider']
+    collection = directory / 'collection.log'
+    run([*pytest, '-q', '--collect-only', *modules], collection, env, 180)
+    lines = collection.read_text(encoding='utf-8').splitlines()
+    nodes = [line.rstrip() for line in lines if '::' in line and line.partition('::')[0] in modules]
+    if (not nodes or len(set(nodes)) != len(nodes) or len(set(modules)) != len(modules)
+            or {node.partition('::')[0] for node in nodes} != set(modules)
+            or not any(re.fullmatch(rf'{len(nodes)} tests? collected in .+', line) for line in lines)):
+        raise ValueError('Incomplete or duplicate pytest collection')
+
+    groups = []
+    for module in modules:
+        selected = [node for node in nodes if node.partition('::')[0] == module]
+        size = 1 if module == 'tests/test_studio200.py' else 8
+        for pos in range(0, len(selected), size):
+            groups.extend(test_groups(selected[pos:pos + size]))
+    suites = ET.Element('testsuites')
+    seen = Counter()
+    print(f'{len(nodes)} tests in {len(groups)} isolated batches', flush=True)
+    for index, group in enumerate(groups, 1):
+        folder = directory / 'q' / str(index)
+        folder.mkdir(parents=True)
+        # The offscreen plugin can activate the floating toolbar instead of its test window.
+        use_native = group[0] in NATIVE_TESTS or group[0].startswith('tests/test_scrub_bars220.py::')
+        platform_name = 'windows' if use_native else 'offscreen'
+        profile = dict(env, QT_QPA_PLATFORM=platform_name, CADENCE_DISABLE_UPDATES='1',
+                       CADENCE_PREFS=str(folder / 'prefs.json'), CADENCE_CACHE=str(folder / 'cache'),
+                       CADENCE_SYNC_ENDPOINT=str(folder / 'sync.json'), MAYA_APP_DIR=str(folder / 'maya'),
+                       BLENDER_USER_SCRIPTS=str(folder / 'blender'), LOCALAPPDATA=str(folder),
+                       APPDATA=str(folder), TEMP=str(folder), TMP=str(folder))
+        log = folder / f'{index:03d}-{Path(group[0].partition("::")[0]).stem}.log'
+        xml = folder / 'result.xml'
+        try:
+            run([*pytest, '-vv', *group, '--basetemp', folder / 't', '--junitxml', xml], log, profile, 360)
+        except subprocess.TimeoutExpired:
+            last = next((n for n in reversed(group) if n in log.read_text('utf-8', errors='replace')), group[0])
+            raise RuntimeError(f'{log.name}: pytest timeout near {last}') from None
+        suite, = ET.parse(xml).getroot().findall('testsuite')
+        cases = suite.findall('testcase')
+        actual = Counter((case.get('classname'), case.get('name')) for case in cases)
+        if (any(int(suite.attrib[key]) for key in ('errors', 'failures', 'skipped'))
+                or int(suite.attrib['tests']) != len(group) or actual != Counter(map(case_id, group))
+                or any(case.find(tag) is not None for case in cases for tag in ('error', 'failure', 'skipped'))):
+            raise ValueError(f'{log.name}: invalid pytest results')
+        seen.update(actual)
+        suites.append(suite)
+    if seen != Counter(map(case_id, nodes)):
+        raise ValueError('Incomplete or duplicate pytest results')
+    ET.ElementTree(suites).write(directory / 'pytest.xml', encoding='utf-8', xml_declaration=True)
+    print(f'All {len(nodes)} tests passed.', flush=True)
 
 
 def main():
@@ -86,7 +164,7 @@ def main():
          '-DCMAKE_EXE_LINKER_FLAGS=/MANIFEST:NO', '-DCMAKE_SHARED_LINKER_FLAGS=/MANIFEST:NO'], directory / 'cmake-configure.log', env)
     run(['cmake', '--build', directory / 'native', '--parallel', '2'], directory / 'cmake-build.log', env)
     tests = json.loads((SOURCE / 'packaging/headless-tests.json').read_text(encoding='utf-8'))
-    run([sys.executable, '-m', 'pytest', '-q', *tests, '--basetemp', directory / 'pytest', '--junitxml', directory / 'pytest.xml'], directory / 'pytest.log', env)
+    run_tests(tests, directory, env)
     run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', directory / 'dist', '--workpath', directory / 'pyinstaller', SOURCE / 'Cadence.spec'], directory / 'pyinstaller.log', env)
     payload = directory / 'dist/Cadence'
     smoke = {}

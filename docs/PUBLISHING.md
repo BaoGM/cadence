@@ -14,3 +14,9 @@ Nothing in this candidate creates a repository, uploads sources, signs code or p
 For a faulty release, keep the source tag and its matching source archives accessible. Mark the release as withdrawn, explain the issue and direct users to a verified previous release. Do not replace a binary under an existing checksum or rewrite public history. Keep a project backup before testing an older version against a newer project format.
 
 If a credential is exposed, revoke it first. History cleanup, force pushes and remote deletions require separate approval. Removing a file locally is not credential revocation.
+
+## Windows build dependencies
+
+Keep the [complete corresponding sources](https://github.com/BaoGM/cadence/releases/download/build-inputs-ed644d12442c6ff1/Cadence-build-sources.zip) available alongside the [Windows build runtime](https://github.com/BaoGM/cadence/releases/download/build-inputs-ed644d12442c6ff1/Cadence-Windows-runtime.zip) at no extra charge. Provide the source link beside the runtime link in the release description. Mark the dependency release as a prerelease, exclude it from the latest application release and leave out all application update descriptors. The runtime includes the FFmpeg license and notices, a source pointer and the OpenSSL source, recipe and license.
+
+Before retiring any application download, verify that both dependency downloads match the sizes and SHA-256 values committed in `packaging/windows-inputs.json`. Test `python packaging/fetch_windows_inputs.py` from a fresh checkout and run the manual Windows workflow on the approved revision. It takes no URLs or credentials. Keep earlier source tags, source archives and checksums available. Never replace a signed ZIP under its existing name.

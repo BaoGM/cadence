@@ -20,7 +20,7 @@ Cadence is a Windows video review and annotation application for animation. Its 
 
 ## Installation
 
-Windows 10 or 11, 64-bit. The unsigned [Cadence 2.0.23 Windows release](https://github.com/BaoGM/cadence/releases/tag/v2.0.23-windows-studio2) includes an installer, a portable archive, checksums and corresponding sources. [Changes since 2.0.18 (French)](docs/release-notes-2.0.23.txt).
+Windows 10 or 11, 64-bit. Download the [latest Windows application release](https://github.com/BaoGM/cadence/releases/latest). The application and installer do not have an Authenticode signature. The in-app updater verifies the signed update descriptor. Check the published hashes before installing. Entries marked as build dependencies are for developers only.
 
 The default installation is per user. Cadence 2.0 installs alongside Windows 1.x and stores its preferences, library and cache in `%LOCALAPPDATA%/CadenceStudio-2`. For a portable copy, extract the complete archive and run `Cadence.exe`.
 

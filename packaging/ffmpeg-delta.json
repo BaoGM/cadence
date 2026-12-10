@@ -1,7 +1,4 @@
 {
-  "archive_url": "https://github.com/BaoGM/cadence/releases/download/v2.0.18-windows-studio2/Cadence-2.0.18-Windows.zip",
-  "archive_sha256": "c6bf9be51880aeb611a81c248079bc4f952a1024eeda77d4267095d1f286ddbb",
-  "archive_member": "Cadence/_internal-2.0.18/vendor/ffmpeg.exe",
   "source_sha256": "cc4737d115fd010b193d1acf0c9ccc3eb3a6f7a8e12716c305cdd3d83e9111f2",
   "target_sha256": "759a2eafe58ef8d705f51b68686f447e85795acf8b891497e7218a89eea08722",
   "delta_file": "ffmpeg.gitdelta",

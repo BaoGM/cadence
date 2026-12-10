@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Reproduce the exact local FFmpeg from its pinned upstream archive and Git pack delta."""
+"""Verify a local FFmpeg copy or reconstruct it from a local base and the pinned delta."""
 import argparse
 import io
 import mmap
@@ -9,8 +9,6 @@ import json
 import os
 import shutil
 import tempfile
-import urllib.request
-import zipfile
 from pathlib import Path
 
 
@@ -82,14 +80,7 @@ def apply_delta(source, patch, target):
             raise ValueError('Unexpected reconstructed length')
 
 
-def extract_upstream(config, archive, source):
-    check(archive, config['archive_sha256'])
-    with zipfile.ZipFile(archive) as packed:
-        with packed.open(config['archive_member']) as src, source.open('wb') as dst:
-            shutil.copyfileobj(src, dst)
-
-
-def provision(target, original=None, archive=None, corrected=None):
+def provision(target, original=None, corrected=None):
     manifest = MANIFEST
     target = target.resolve()
     config = json.loads(manifest.read_text(encoding='utf-8'))
@@ -111,20 +102,11 @@ def provision(target, original=None, archive=None, corrected=None):
             if original:
                 source = original.resolve()
                 route = 'local-original'
-            elif archive is None and current == config['source_sha256']:
+            elif current == config['source_sha256']:
                 source = target
                 route = 'existing-original'
             else:
-                if archive:
-                    packed = archive.resolve()
-                    route = 'local-archive'
-                else:
-                    packed = temp / 'upstream.zip'
-                    with urllib.request.urlopen(config['archive_url'],timeout=120) as net, packed.open('wb') as file:
-                        shutil.copyfileobj(net,file)
-                    route = 'upstream-download'
-                source = temp / 'original.exe'
-                extract_upstream(config, packed, source)
+                raise FileNotFoundError('Run packaging/fetch_windows_inputs.py --runtime-only first')
             check(source, config['source_sha256'])
             apply_delta(source, delta, out)
         check(out, config['target_sha256'])
@@ -137,10 +119,9 @@ def main():
     parser.add_argument('--target', type=Path, default=Path(__file__).resolve().parents[1] / 'vendor' / 'ffmpeg.exe')
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument('--original',type=Path)
-    inputs.add_argument('--archive',type=Path)
     inputs.add_argument('--corrected',type=Path)
     args = parser.parse_args()
-    provision(args.target, args.original, args.archive, args.corrected)
+    provision(args.target, args.original, args.corrected)
     print(args.target)
 
 

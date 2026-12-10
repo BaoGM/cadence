@@ -2,15 +2,6 @@ name: Windows unsigned candidate
 
 on:
   workflow_dispatch:
-    inputs:
-      dependency_bundle_url:
-        description: Approved HTTPS URL of the matching third-party source and notice bundle
-        required: true
-        type: string
-      dependency_bundle_sha256:
-        description: Approved SHA-256 of that bundle
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -21,8 +12,6 @@ jobs:
     timeout-minutes: 90
     env:
       PYTHONUTF8: '1'
-      INPUT_BUNDLE_URL: ${{ inputs.dependency_bundle_url }}
-      INPUT_BUNDLE_SHA256: ${{ inputs.dependency_bundle_sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -30,32 +19,16 @@ jobs:
       - name: Prepare verified Python runtime
         shell: pwsh
         run: ./packaging/bootstrap_python.ps1
+      - name: Test release privacy checks
+        run: python packaging/test_release_privacy.py
       - name: Install pinned Python dependencies
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r requirements-build.lock
       - name: Prepare verified Windows toolchain
         shell: pwsh
         run: ./packaging/bootstrap_windows.ps1
-      - name: Fetch corresponding source and notice bundle
-        shell: pwsh
-        run: python packaging/fetch_release_inputs.py --url "$env:INPUT_BUNDLE_URL" --sha256 "$env:INPUT_BUNDLE_SHA256"
-      - name: Fetch verified FFmpeg binary
-        run: python packaging/fetch_ffmpeg.py
-      - name: Prepare pinned Windows TLS libraries
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'cadence-tls-input.zip'
-          Invoke-WebRequest 'https://github.com/BaoGM/cadence/releases/download/v2.0.12-windows-studio2/Cadence-2.0.12-Windows.zip' -OutFile $archive
-          $folder = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'cadence-tls')
-          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-          try {
-            foreach ($name in @('libssl-3-x64.dll', 'libcrypto-3-x64.dll')) {
-              $entry = $zip.GetEntry("Cadence/_internal-2.0.12/$name")
-              if (!$entry -or $entry.Length -gt 16MB) { throw "Invalid TLS input" }
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $folder $name))
-            }
-          } finally { $zip.Dispose() }
-          python packaging/windows_runtime.py --tls $folder
+      - name: Prepare verified OpenSSL, FFmpeg and corresponding sources
+        run: python packaging/fetch_windows_inputs.py
       - name: Prepare pinned RIFE interpolation engine
         shell: pwsh
         run: |

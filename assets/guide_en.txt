@@ -1,4 +1,4 @@
-Cadence 2.0.23 - Quick guide
+Cadence 2.0.32 - Quick guide
 
 The key examples use the original QWERTY profile. The list at the end shows the active shortcuts for your layout, including your custom bindings.
 

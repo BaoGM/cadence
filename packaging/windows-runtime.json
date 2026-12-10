@@ -22,7 +22,7 @@
   "openssl": {
     "source_revision": "0eb2651bdf5d25a017f529518b6cf5f1bbc697cb",
     "source_sha256": "ce3b10858de1971e0c8aa8f75267fd35edeebc1b9887d4a7716804650a0be6f3",
-    "configuration": "VC-WIN64A shared no-tests no-asm no-makedepend no-autoload-config"
+    "configuration": "VC-WIN64A shared no-tests no-asm no-makedepend no-autoload-config no-filenames"
   },
   "files": {
     "PySide6/Qt6Core.dll": {
@@ -244,12 +244,12 @@
     "libcrypto-3-x64.dll": {
       "component": "OpenSSL",
       "member": "libcrypto-3-x64.dll",
-      "sha256": "20890fb6450d2990657869ee72dceb6e2a74acc6011eef4cee4be57cd9d00dca"
+      "sha256": "0c47fd3a834d4b9b0de8ad7fc3655809d2c1e01b9f08b078073ea64ba8da4eb4"
     },
     "libssl-3-x64.dll": {
       "component": "OpenSSL",
       "member": "libssl-3-x64.dll",
-      "sha256": "b6875b6fa51a3b8a370c74e0c763a893283ba8e28e1c08b42b3d339175865066"
+      "sha256": "a46ffb6c8fe7d02903d4773ab1de2683d1b64692af11b401c6dc677dd1607392"
     },
     "shiboken6/Shiboken.pyd": {
       "component": "shiboken6",

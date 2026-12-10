@@ -10,11 +10,45 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_inputs
 import fetch_release_inputs
+import fetch_windows_inputs
 import release
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def test_windows_inputs_pin_all_binaries_and_licenses():
+    pins = fetch_windows_inputs.read_pins()
+    lock = json.loads((fetch_windows_inputs.PACKAGING / 'third-party.lock.json').read_bytes())
+    files = fetch_windows_inputs.runtime_files(lock['files'], pins)
+    for name in ('libssl-3-x64.dll', 'libcrypto-3-x64.dll', 'ffmpeg.exe', 'SOURCES.txt',
+                 'OpenSSL-Cadence/LICENSE.txt', 'Notices/FFmpeg-export/LICENSE.txt'):
+        assert len(files[name]) == 64
+
+
+@pytest.mark.parametrize('content', [b'wrong', b'longer'])
+def test_windows_dependency_rejects_tampered_archives(tmp_path, content):
+    pins = fetch_windows_inputs.read_pins()
+    pins['runtime'].update(bytes=5, sha256=digest(b'right'))
+    (tmp_path / pins['runtime']['name']).write_bytes(content)
+    with pytest.raises(ValueError, match='integrity check failed'):
+        fetch_windows_inputs.get_archive(pins, 'runtime', tmp_path, tmp_path)
+
+
+def test_windows_download_uses_only_the_pinned_release(tmp_path, monkeypatch):
+    import io
+    pins = fetch_windows_inputs.read_pins()
+    pins['runtime'].update(bytes=5, sha256=digest(b'right'))
+    url = fetch_windows_inputs.BASE + pins['tag'] + '/Cadence-Windows-runtime.zip'
+    def download(target, timeout):
+        assert target == url
+        response = io.BytesIO(b'right')
+        response.geturl = lambda: target
+        return response
+    monkeypatch.setattr(fetch_windows_inputs.urllib.request, 'urlopen', download)
+    file = fetch_windows_inputs.get_archive(pins, 'runtime', None, tmp_path)
+    assert file.read_bytes() == b'right'
 
 
 @pytest.mark.parametrize('name', ['../outside.txt', 'C:/outside.txt', '/outside.txt', 'file:stream', 'dir\\file'])

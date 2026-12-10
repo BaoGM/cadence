@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 
 def sign_package(package,version,preview,output):
+    from release_privacy import check_zip
+    check_zip(package)
     root=Path(__file__).resolve().parents[1]
     sys.path.insert(0,str(root))
     from update_store import signed_message,verify_signature

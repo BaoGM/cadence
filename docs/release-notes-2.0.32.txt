@@ -1,0 +1,8 @@
+Cadence 2.0.32 — Windows
+Correctif de confidentialité du 10 décembre 2026
+
+Les deux bibliothèques OpenSSL ont été recompilées pour retirer les chemins locaux du poste de compilation. Les contrôles de préparation et de signature recherchent désormais les chemins personnels, les clés privées et les identifiants sensibles.
+
+Ce correctif reprend les fonctions de la version publique 2.0.23. Il remplace les téléchargements Windows 2.0.12, 2.0.18 et 2.0.23. Les projets et préférences sont conservés lors de la mise à jour.
+
+Choisissez le programme d’installation ou extrayez entièrement le ZIP portable dans un nouveau dossier. Les mises à jour intégrées vérifient la signature de Cadence. Le programme et l’installateur ne portent pas de signature Authenticode.

@@ -4,17 +4,18 @@ This procedure builds the hybrid Windows application. It has no dependency on a 
 
 ## Toolchain
 
-Use Python 3.12.14 x64, Qt 6.12.1 MSVC x64, MSVC 14.44.35207 and Windows SDK 10.0.26100.0. Exact Python package versions and Windows wheel hashes, including build/test dependencies, are in requirements-build.lock. Python, Qt and Inno Setup downloads are identified by SHA-256 in packaging/toolchain.lock.json. For FFmpeg, packaging/fetch_ffmpeg.py reconstructs the corrected executable from the 2.0.18 portable archive and packaging/ffmpeg.gitdelta. It verifies the archive, base executable, delta and result against packaging/ffmpeg-delta.json. The corresponding FFmpeg, shaderc v2026.5 and supporting sources, build recipe and notices are under FFmpeg-export and Notices in the third-party source bundle.
+Use Python 3.12.14 x64, Qt 6.12.1 MSVC x64, MSVC 14.44.35207 and Windows SDK 10.0.26100.0. Exact Python package versions and Windows wheel hashes, including build/test dependencies, are in requirements-build.lock. Python, Qt and Inno Setup downloads are identified by SHA-256 in packaging/toolchain.lock.json. The pinned Windows dependency archives provide the exact FFmpeg export binary and OpenSSL DLLs. The FFmpeg, shaderc v2026.5 and supporting sources, recipes and notices are in the matching source bundle under FFmpeg-export and Notices. The offline FFmpeg delta helper also accepts a verified local base executable.
 
 Run packaging/bootstrap_python.ps1 to obtain the verified Windows runtime from Astral's python-build-standalone distribution and create an isolated build environment. Python 3.12.14 has no Windows entry in the actions/python-versions manifest; do not substitute setup-python for this step. On a Windows runner, packaging/bootstrap_windows.ps1 prepares Qt and Inno Setup and verifies the MSVC installation. The pinned Visual Studio 2022 toolset and SDK must be installed separately if absent. The script fails rather than silently substituting another toolset.
 
-For the two pinned OpenSSL DLLs, use the [portable distribution](https://github.com/BaoGM/cadence/releases/download/v2.0.23-windows-studio2/Cadence-2.0.23-Windows.zip) or rebuild from the OpenSSL-Cadence sources and recipe in the third-party bundle. A changed build requires independently verifying the resulting DLLs and updating packaging/windows-runtime.json. For a local build:
+The [Windows build runtime](https://github.com/BaoGM/cadence/releases/download/build-inputs-ed644d12442c6ff1/Cadence-Windows-runtime.zip) and [corresponding sources](https://github.com/BaoGM/cadence/releases/download/build-inputs-ed644d12442c6ff1/Cadence-build-sources.zip) are separate from application downloads. The helper checks the archive names, sizes and SHA-256 values in `packaging/windows-inputs.json`, then checks every file against its manifest. The runtime contains the OpenSSL sources, build recipe and notices. A rebuilt DLL requires independent verification and an updated runtime manifest.
+
+For a local test build, use the following commands. Omit `--runtime-only` for full packaging. To use previously downloaded files, pass `--assets-dir` with the directory containing the unchanged ZIP filenames.
 
 ```powershell
 ./packaging/bootstrap_python.ps1
 .deps/build-venv/Scripts/python -m pip install --only-binary=:all: --require-hashes -r requirements-build.lock
-.deps/build-venv/Scripts/python packaging/fetch_ffmpeg.py
-.deps/build-venv/Scripts/python packaging/windows_runtime.py --tls <extracted-portable>/Cadence/_internal-2.0.23
+.deps/build-venv/Scripts/python packaging/fetch_windows_inputs.py --runtime-only
 .deps/build-venv/Scripts/python packaging/build_windows.py --msvc-root "C:/path/to/Visual Studio" --qt-root "C:/path/to/Qt"
 ```
 
@@ -30,10 +31,9 @@ The public Windows package contains the RIFE 4.6 engine. Prepare its six runtime
 
 ## Distribution inputs
 
-Full packaging requires the matching third-party source and notice bundle. The bundle's complete file manifest and hashes are in packaging/third-party.lock.json. Use the [matching third-party sources](https://github.com/BaoGM/cadence/releases/download/v2.0.23-windows-studio2/Cadence-2.0.23-third-party-sources.zip) and its SHA-256 from the release checksums.
+Full packaging requires the matching third-party sources and notices. On a fresh checkout, use the helper without `--runtime-only` before the build. It populates `.deps/release-inputs` using the complete allowlist in `packaging/third-party.lock.json`. When the dependencies have been prepared and the build has passed, run the following command.
 
 ```powershell
-.deps/build-venv/Scripts/python packaging/fetch_release_inputs.py --archive "C:/path/to/third-party-sources.zip" --sha256 THE_VERIFIED_ARCHIVE_SHA256
 .deps/build-venv/Scripts/python packaging/release.py --dependency-root .deps/release-inputs --compiler "C:/path/to/ISCC.exe"
 ```
 
@@ -43,7 +43,7 @@ The release script rejects stale test results, changed sources or changed payloa
 
 ## Reproducibility limits
 
-The Windows workflow was validated on a fresh GitHub-hosted windows-2022 runner on 2026-11-11. It verified the pinned toolchain, compiled the native library, ran the maintained tests, built the application, passed its French and English checks, and produced the unsigned packages. The runner image itself is managed by GitHub and can change; tool versions and hashes are therefore checked and recorded for each build.
+An earlier revision of the Windows workflow was validated on a fresh GitHub-hosted windows-2022 runner on 2026-11-11. It verified the pinned toolchain, compiled the native library, ran the maintained tests, built the application, passed its French and English checks, and produced the unsigned packages. The runner image itself is managed by GitHub and can change; tool versions and hashes are therefore checked and recorded for each build.
 
 The build aims at a reconstructible, verifiable result. It does not claim byte-for-byte identity: PE timestamps, compression, upstream wheels and later signatures may differ. Third-party source manifests include upstream recipes and patches; they have not all been independently rebuilt. The original Qt translation binary is retained with its sources and notices.
 

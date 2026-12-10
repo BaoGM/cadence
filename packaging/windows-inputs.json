@@ -1,0 +1,14 @@
+{
+  "tag": "build-inputs-ed644d12442c6ff1",
+  "sources": {
+    "name": "Cadence-build-sources.zip",
+    "sha256": "ed644d12442c6ff1ed5205c12274d12cd9517f0a024d0f2f0425425fa5858fe9",
+    "bytes": 1858938260
+  },
+  "runtime": {
+    "name": "Cadence-Windows-runtime.zip",
+    "sha256": "70de74b5a01d5b38cd4cbf9140f0496ca0999280f0706d31136b7bfa8338d70a",
+    "bytes": 124425821
+  },
+  "source_notice_sha256": "648721e82a0fd11a234b0530d166cfcf6d4e76bc9a61543f616e374103447299"
+}

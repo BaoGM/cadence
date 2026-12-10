@@ -3,7 +3,7 @@ from __future__ import annotations
 import time as _startup_time
 _STARTUP=_startup_time.perf_counter()
 import sys
-VERSION='2.0.23'
+VERSION='2.0.32'
 if __name__=='__main__' and getattr(sys,'frozen',False) and not any(arg.startswith('--self-test') for arg in sys.argv):
     from pathlib import Path
     if sys.argv[1:2] in (['--prepare-user-update'],['--probe-user-update']):

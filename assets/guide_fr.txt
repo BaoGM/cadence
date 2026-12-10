@@ -1,4 +1,4 @@
-Cadence 2.0.23 - Guide rapide
+Cadence 2.0.32 - Guide rapide
 
 Les exemples de touches correspondent au profil QWERTY d’origine. Les raccourcis actifs de votre disposition, y compris vos personnalisations, figurent à la fin du guide.
 

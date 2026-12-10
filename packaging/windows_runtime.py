@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -17,6 +18,13 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def check_tls_privacy(path):
+    # MSVC may embed absolute paths in both __FILE__ strings and CodeView records.
+    data = path.read_bytes().replace(b'\0', b'').replace(b'\\', b'/')
+    if re.search(rb'(?i)(?:[a-z]:/+users|/home|/users)/+[^/]+/', data):
+        raise ValueError(f'Personal build path in {path.name}')
+
+
 def substitute_runtime(binaries):
     expected = json.loads(MANIFEST.read_text(encoding='utf-8'))['files']
     found = set()
@@ -28,6 +36,8 @@ def substitute_runtime(binaries):
             source = VENDOR / name if entry['component'] == 'OpenSSL' else Path(original)
             if not source.is_file() or sha256(source) != entry['sha256']:
                 raise RuntimeError(f'Windows runtime input missing or incompatible: {name}')
+            if entry['component'] == 'OpenSSL':
+                check_tls_privacy(source)
             original = str(source)
             found.add(name)
         result.append((dest, original, kind))
@@ -47,6 +57,7 @@ def prepare_tls(folder):
         target = VENDOR / name
         if sha256(source) != entry['sha256']:
             raise ValueError(f'OpenSSL input checksum mismatch: {name}')
+        check_tls_privacy(source)
         if target.is_file() and sha256(target) == entry['sha256']:
             continue
         with tempfile.TemporaryDirectory(dir=VENDOR) as temporary:

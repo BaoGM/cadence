@@ -8,9 +8,14 @@ import zipfile
 from audit_release import audit
 from build_installer import build
 from build_inputs import SOURCE, sha256, source_identity, verify_tree
+from release_privacy import check_file, check_name, check_zip
 
 
 def archive(path, files):
+    for name, file in files.items():
+        check_name(name)
+        if file.suffix.lower() not in ('.zip', '.gz', '.xz', '.bz2', '.7z', '.whl', '.zst'):
+            check_file(file, name)
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as target:
         for name, file in sorted(files.items()):
             stored = file.suffix.lower() in ('.zip', '.gz', '.xz', '.bz2', '.7z')
@@ -88,6 +93,7 @@ def main():
     artifacts = {f.name: sha256(f) for f in (sources, third, portable, installer)}
     if args.web_demo:
         demonstration = output / f'Cadence-{version}-demo-web.zip'
+        check_zip(args.web_demo)
         with zipfile.ZipFile(args.web_demo) as web:
             if 'index.html' not in web.namelist() or web.testzip() is not None:
                 raise ValueError('Invalid web demonstration archive')

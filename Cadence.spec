@@ -61,6 +61,10 @@ a = Analysis(
 )
 # Qt uses Windows ICU. Do not bundle incompatible ICU found on the build host PATH.
 a.binaries = [b for b in a.binaries if Path(b[0]).name.lower() not in {'icuuc.dll', 'icudt78.dll'}]
+# Wheel repair logs contain the upstream build account and are unused at runtime.
+a.datas = [entry for entry in a.datas if not (
+    Path(entry[0]).parent.name.endswith('.dist-info') and Path(entry[0]).name == 'DELVEWHEEL'
+)]
 if sys.platform == 'win32':
     import runpy
     replace_runtime = runpy.run_path(str(root / 'packaging/windows_runtime.py'))['substitute_runtime']

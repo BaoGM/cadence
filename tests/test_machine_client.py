@@ -53,7 +53,7 @@ def verify_own_process_grant():
 
 
 def test_only_query_limited_right_is_added_on_real_disposable_process():
-    subprocess.run([sys.executable,'-c','from test_machine_client import verify_own_process_grant;verify_own_process_grant()'],
+    subprocess.run([sys.executable,'-c','import sys;sys.path.insert(0,"tests");from test_machine_client import verify_own_process_grant;verify_own_process_grant()'],
                    cwd=Path(__file__).resolve().parents[1],check=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
 
 

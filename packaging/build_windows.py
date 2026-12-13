@@ -50,6 +50,7 @@ def run(command, log, env, timeout=1800):
 
 # Qt's floating docks require the native windowing plugin and a fresh QApplication.
 NATIVE_TESTS = {
+    'tests/test_studio200.py::test_compact_read_headers_preserve_tools_and_timeline',
     'tests/test_cadence.py::test_movable_panels_and_unified_open',
     'tests/test_studio200.py::test_edit_controls_and_inspector_toggles[floating]',
     'tests/test_studio200.py::test_video_layout_applies_only_settled_sizes',

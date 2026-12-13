@@ -14,13 +14,13 @@ GROUPS={
         ['Enregistrer','Enregistrer sous…','Exporter…'],
         ['Capturer l’écran…','Démarrer / arrêter la capture'],
         ['Associer les vidéos et projets à cette version','Dossier du cache'],
-        ['Options…'],['Quitter']],
+        ['Options…','Aide'],['Quitter']],
     'Édition':[
         ['Annuler','Rétablir'],
         ['Coller les images','Copier les images','Couper les images','Supprimer les images'],
-        ['Effacer la sélection / quitter le plein écran','Tout sélectionner']],
+        ['Effacer la sélection / quitter le plein écran','Inverser la sélection','Tout sélectionner']],
     'Lecture':[
-        ['Lecture / pause'],
+        ['Lecture / pause','Vitesse de lecture'],
         ['Début','Fin','Image précédente','Image suivante'],
         ['Clé précédente','Clé suivante'],
         ['Augmenter le volume','Diminuer le volume']],
@@ -45,8 +45,33 @@ GROUPS={
         ['Curseur'],
         ['Pinceau','Pipette','Gomme','Lasso / déplacement','Translation de la clé','Texte','Flèche','Carré','Cercle'],
         ['Recadrer le clip','Transformer la sélection ou le clip','Réinitialiser le cadrage du clip']],
-    'Aide':[['Guide rapide','Dossier des journaux'],['À propos']],
+    'Aide':[['Guide rapide'],['Dossier des journaux','Support'],['À propos']],
 }
+
+def add_playback_speed_menu(window, playback):
+    from PySide6.QtGui import QActionGroup
+    from engine import PLAYBACK_SPEEDS
+
+    menu = playback.addMenu(tr('Vitesse de lecture'))
+    group = QActionGroup(menu)
+    for speed in PLAYBACK_SPEEDS:
+        label = f'{speed:g} ×'.replace('.', ',')
+        action = window.action(menu, label, lambda checked, value=speed: window.set_playback_speed(value), category='Lecture')
+        action.setData(speed)
+        action.setCheckable(True)
+        group.addAction(action)
+        action.setChecked(speed == window.transport.speed)
+
+    def show_current_speed():
+        for action in group.actions():
+            action.setChecked(action.data() == window.transport.speed)
+
+    menu.aboutToShow.connect(show_current_speed)
+    button = window.play_btn
+    button.setContextMenuPolicy(Qt.CustomContextMenu)
+    button.customContextMenuRequested.connect(lambda point: menu.popup(button.mapToGlobal(point)))
+    button.setToolTip(button.toolTip() + '\n' + tr('Clic droit pour choisir la vitesse de lecture'))
+
 
 def organize_menus(window):
     for entry in window.menuBar().actions():
@@ -83,18 +108,23 @@ def panel_menu(window):
     def trigger(command):
         if window.video_fullscreen: window.toggle_fullscreen()
         command.trigger()
-    for key in sorted(PANEL_NAMES,key=lambda k:alphabetical(PANEL_NAMES[k])):
+    for key in sorted(PANEL_NAMES,key=lambda k:alphabetical(tr(PANEL_NAMES[k]))):
         command=commands[key]; action=menu.addAction(tr(PANEL_NAMES[key])); action.setData(key)
         action.setCheckable(True); action.setChecked(command.isChecked()); action.setEnabled(command.isEnabled())
         action.triggered.connect(lambda checked=False,a=command:trigger(a))
     menu.addSeparator()
     timeline=window.timeline
-    timeline.add_timeline_mode(menu); menu.addSeparator(); timeline.add_units(menu)
-    timeline.add_annotation_actions(menu,timeline.x_for(window.doc.state.position+.5))
-    menu.addSeparator()
-    action=menu.addAction(tr(window.layout_action.text())); action.setCheckable(True); action.setChecked(window.layout_editable)
+    options=menu.addMenu(tr('Affichage de la timeline'))
+    timeline.add_timeline_mode(options)
+    options.addSeparator()
+    timeline.add_units(options)
+    notes=menu.addMenu(tr('Annotations'))
+    timeline.add_annotation_actions(notes,timeline.x_for(window.doc.state.position+.5))
+    notes.setEnabled(any(a.isEnabled() and not a.isSeparator() for a in notes.actions()))
+    layout=menu.addMenu(tr('Disposition'))
+    action=layout.addAction(tr(window.layout_action.text())); action.setCheckable(True); action.setChecked(window.layout_editable)
     action.triggered.connect(lambda:trigger(window.layout_action))
-    menu.addSeparator(); menu.addAction(tr(window.reset_layout_action))
+    layout.addAction(tr(window.reset_layout_action))
     return menu
 
 class BackgroundPanelMenu(QObject):

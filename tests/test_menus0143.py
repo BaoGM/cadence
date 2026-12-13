@@ -25,7 +25,16 @@ def test_hidden_shortcut_and_reset_both_mirrors(window,application):
     w.reset_canvas(); assert len(w.doc.undo_stack)==count+1
     # Reordering must retain the live QAction instances and their shortcuts.
     hidden={'Références/Mode de comparaison suivant','Lecture/Basculer le pas clé / image','Affichage/Toute la timeline','Affichage/Afficher les références','Lecture/Marquer entrée','Lecture/Marquer sortie','Édition/Insérer un vide…'}
-    shown=[action for menu in menus.values() for action in menu.actions() if not action.isSeparator()]
+    def commands(menu):
+        for action in menu.actions():
+            if action.menu():
+                yield from commands(action.menu())
+            elif not action.isSeparator():
+                yield action
+    # File now also exposes the existing Help menu, with the same live actions.
+    assert menus['Aide'].menuAction() in menus['Fichier'].actions()
+    assert w.action_registry['Aide/Support'][0] in menus['Aide'].actions()
+    shown=[action for menu in menus.values() if menu is not menus['Aide'] for action in commands(menu)]
     assert len(shown)==len(set(shown))==len(w.action_registry)-len(hidden)
     assert set(shown)=={action for key,(action,_) in w.action_registry.items() if key not in hidden}
 

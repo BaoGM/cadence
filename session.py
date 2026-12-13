@@ -38,10 +38,11 @@ class SnapshotEncoder:
 
     def state(self,state):
         result=[]
-        for field in fields(state):
-            value=getattr(state,field.name); found=self.cached.get(field.name)
+        values=project_fields((field.name,getattr(state,field.name)) for field in fields(state))
+        for name,value in values.items():
+            found=self.cached.get(name)
             if found is not None and found[0] is value: encoded=found[1]
-            elif field.name=='drawings':
+            elif name=='drawings':
                 retained={}; parts=[]; deadline=time.perf_counter()+.002
                 for key in value:
                     old=self.keys.get(id(key))
@@ -51,7 +52,9 @@ class SnapshotEncoder:
                         time.sleep(.001); deadline=time.perf_counter()+.002
                 self.keys=retained; encoded='['+','.join(parts)+']'
             else: encoded=encode_json(value)
-            self.cached[field.name]=(value,encoded); result.append(encode_json(field.name)+':'+encoded)
+            self.cached[name]=(value,encoded); result.append(encode_json(name)+':'+encoded)
+        for name in self.cached.keys() - values.keys():
+            del self.cached[name]
         return '{'+','.join(result)+'}'
 
 

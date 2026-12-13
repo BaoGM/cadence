@@ -53,10 +53,8 @@ def verify_own_process_grant():
 
 
 def test_only_query_limited_right_is_added_on_real_disposable_process():
-    test_directory = Path(__file__).resolve().parent
     subprocess.run([sys.executable,'-c','from test_machine_client import verify_own_process_grant;verify_own_process_grant()'],
-                   cwd=test_directory.parent, env=dict(os.environ, PYTHONPATH=str(test_directory)),
-                   check=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
+                   cwd=Path(__file__).resolve().parents[1],check=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def test_known_installation_is_independent_of_environment(monkeypatch):

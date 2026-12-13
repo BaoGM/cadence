@@ -45,7 +45,7 @@ def run(command, log, env, timeout=1800):
         result = subprocess.run(command, cwd=SOURCE, env=env, stdout=stream, stderr=subprocess.STDOUT,
                                 timeout=timeout, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if result.returncode:
-        raise RuntimeError(f'{log.name}: exit {result.returncode}\n' + log.read_text(encoding='utf-8', errors='replace')[-6000:])
+        raise RuntimeError(f'{log.name}: exit {result.returncode}. Review the local build log.')
 
 
 # Qt's floating docks require the native windowing plugin and a fresh QApplication.

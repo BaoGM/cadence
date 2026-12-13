@@ -4,7 +4,7 @@ from pathlib import Path
 from io import BytesIO
 import sys
 import unittest
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from release_privacy import BLOCK, check_name, check_stream, check_zip
 
@@ -45,6 +45,29 @@ class ReleasePrivacyTests(unittest.TestCase):
         inner = zipped('cadence/file.py', b'gh'+b'p_'+b'A'*36)
         with self.assertRaises(ValueError):
             check_zip(zipped('Cadence/Licences/Cadence-sources.zip', inner.getvalue()))
+        with self.assertRaises(ValueError):
+            check_zip(zipped('Cadence-sources.zip', inner.getvalue()))
+
+    def test_ambiguous_names(self):
+        for value in ('app/./file', 'app//file', 'app/name. ', 'app/CON.txt', 'app\\name', 'app/.git.'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                check_name(value)
+        package = BytesIO()
+        with ZipFile(package, 'w') as archive:
+            archive.writestr('folder/a', 'first')
+            archive.writestr('folder/A', 'second')
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            check_zip(package)
+
+    def test_reject_directory_links_and_unexpected_recursion(self):
+        link = ZipInfo('data/')
+        link.external_attr = 0o120777 << 16
+        with self.assertRaisesRegex(ValueError, 'Linked'):
+            check_zip(zipped(link, b''))
+        item = zipped('cadence/file.py', b'pass')
+        inner = zipped('Cadence-sources.zip', item.getvalue())
+        with self.assertRaisesRegex(ValueError, 'Unexpected source'):
+            check_zip(zipped('Cadence-sources.zip', inner.getvalue()))
 
     def test_safe_inputs(self):
         check_name('assets/update-key.txt')

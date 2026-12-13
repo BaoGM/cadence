@@ -14,7 +14,12 @@ def test_read_mode_context_menu_anywhere(window,application,monkeypatch):
     w=window; w.workspaces.switch('read'); application.processEvents(); titles=[]
     def choose():
         menu=QApplication.activePopupWidget()
-        titles.extend(a.text() for a in menu.actions()); menu.actions()[1].trigger(); menu.close()
+        try:
+            groups={a.text():a.menu() for a in menu.actions() if a.menu()}
+            units=groups['Affichage de la timeline'].actions()
+            titles.extend(a.text() for a in units+groups['Dessins'].actions())
+            units[1].trigger()
+        finally: menu.close()
     QTimer.singleShot(50,choose)
     event=QContextMenuEvent(QContextMenuEvent.Reason.Mouse,QPoint(160,42),QPoint(160,42))
     QApplication.sendEvent(w.timeline,event)

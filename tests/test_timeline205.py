@@ -130,7 +130,7 @@ def test_drawing_is_centered_in_detailed_lane(application):
     t.set_document(st,{},24); image=t.grab().toImage()
     x=round(t.x_for(15))
     ys=[y for y in range(t.marker_lane_height,t.ruler_y()) if image.pixelColor(x,y).lightness()>85]
-    assert t.drawing_lane_height==17 and len(ys)>=2
+    assert t.drawing_lane_height==t.ruler_height()==t.marker_lane_height==22 and len(ys)>=2
     assert abs((min(ys)+max(ys))/2-(t.marker_lane_height+t.ruler_y()-1)/2)<=1
     t.deleteLater()
 

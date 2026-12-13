@@ -12,6 +12,8 @@ def retranslate(window, wanted):
         return
     # Cadence constructs its widgets in Python. Resolve their displayed strings before
     # changing Qt's translator, which also updates some action-backed buttons itself.
+    from diagnostics import trace
+    trace('Language switch %s -> %s', ui_text.language(), wanted)
     catalog = ui_text.interface_sources()
     ui_text.set_language(wanted)
     window.setLocale(QLocale())
@@ -82,6 +84,9 @@ def retranslate(window, wanted):
     selections=[([view.row(item) for item in view.selectedItems()],view.currentRow(),
                  view.verticalScrollBar().value()) for view in lists]
     window.library_signature=None
+    for mode,title in (('read','Lecture'),('edit','Édition')):
+        window.studio.mode_buttons[mode].setToolTip(ui_text.tr(title)+' · '+ui_text.tr('Clic droit pour les options des modes'))
+    window.studio.capture_button.setToolTip(ui_text.tr('Capturer l’écran…')+' · '+ui_text.tr('Clic droit pour copier l’image'))
     window.studio.language_button.setText('FR / en' if wanted=='fr' else 'EN / fr')
     window.reference_signature=None
     window.track_ref_signature=None
@@ -97,3 +102,4 @@ def retranslate(window, wanted):
     window.volume.refresh()
     window.studio.align_workspace()
     window.update()
+    trace('Language applied %s', wanted)

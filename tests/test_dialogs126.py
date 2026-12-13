@@ -23,4 +23,3 @@ def test_dialog_letter_commands(window,application,target,key):
     elif target=='modes': window.workspaces.configure()
     else: getattr(window,target)()
     timeout.stop(); assert not timed_out
-

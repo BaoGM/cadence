@@ -67,7 +67,7 @@ class ClipDragPreview:
             if track.info.id == track_id:
                 audio = self.kind == 'audio' and track.info.audio_expanded
                 offset = t.video_height(track) if audio else 0
-                return QRectF(t.track_left(), y + offset, t.track_width(), 16 if audio else t.video_height(track) - 6)
+                return QRectF(t.track_left(), y + offset, t.track_width(), (t.audio_height if audio else t.video_height(track)) - 6)
         return QRectF()
 
     def card(self, x, track_id, lift):

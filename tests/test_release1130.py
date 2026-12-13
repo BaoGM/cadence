@@ -133,8 +133,23 @@ def test_quarter_screen_and_compact_transport(application,tmp_path,monkeypatch):
                 bounds=[QRect(button.mapTo(viewport,QPoint()),button.size()) for button in buttons]
                 assert all(viewport.rect().contains(rect) for rect in bounds)
                 assert all(not rect.intersects(other) for i,rect in enumerate(bounds) for other in bounds[i+1:])
-        w.resize(1360,890); application.processEvents(); QTest.qWait(20)
-        assert not w.compact_transport.compact and w.transport_widget.widget().height()==48
+                strip = w.transport_widget.widget()
+                initial_height = strip.height()
+                w.audio_preparation_status('Audio 100 %')
+                application.processEvents(); QTest.qWait(20)
+                progress = QRect(w.audio_progress.mapTo(strip,QPoint()), w.audio_progress.size())
+                volume = QRect(w.volume.mapTo(strip,QPoint()), w.volume.size())
+                assert strip.rect().contains(progress) and not progress.intersects(volume)
+                w.audio_preparation_status('')
+                application.processEvents(); QTest.qWait(20)
+                assert strip.height() == initial_height
+            w.resize(1360,890); application.processEvents(); QTest.qWait(20)
+            strip = w.transport_widget.widget()
+            assert not w.compact_transport.compact
+            assert strip.height() == w.volume.height() == 32
+            assert w.transport_widget.height() >= strip.height()
+            play_top = w.play_btn.mapTo(strip,QPoint()).y()
+            assert play_top == strip.height() - play_top - w.play_btn.height() == 1
         assert not any('Aligner les positions' in key for key in w.action_registry)
         assert w.action_registry['Synchronisation 3D/Adapter la cadence du média courant…'][1]=='Ctrl+Alt+R'
     finally:

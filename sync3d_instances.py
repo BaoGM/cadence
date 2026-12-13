@@ -145,7 +145,7 @@ class InstanceConnections:
                     self.metadata = state
                     if previous is None or any(previous[k] != state[k] for k in ('fps', 'start', 'end')):
                         self.changed.emit()
-        except (ValueError, KeyError, TypeError, OverflowError):
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
             logging.warning('Rejected invalid 3D synchronization message', exc_info=True)
             peer.abort()
 

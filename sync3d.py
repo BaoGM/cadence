@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from fractions import Fraction
-import json
+from project_io import read_object
 import logging
 import os
 import secrets
@@ -89,7 +89,7 @@ class TimelineLink(InstanceConnections, QObject):
         self.timer.setInterval(33)
         self.timer.timeout.connect(self.tick)
         try:
-            data = json.loads(preference_path().with_name('sync3d.json').read_text(encoding='utf-8'))
+            data = read_object(preference_path().with_name('sync3d.json'))
             if data.get('direction') in ('both', 'receive', 'send'): self.direction = data['direction']
             if type(data.get('offset')) is int: self.offset = max(-10000000, min(10000000, data['offset']))
             self.from_start = data.get('from_start', True) is True
@@ -163,7 +163,7 @@ class TimelineLink(InstanceConnections, QObject):
         if self.token:
             try:
                 path = endpoint_path()
-                if json.loads(path.read_text(encoding='utf-8')).get('token') == self.token:
+                if read_object(path, 65536).get('token') == self.token:
                     path.unlink(missing_ok=True)
             except (OSError, ValueError):
                 logging.warning('Could not remove 3D synchronization endpoint', exc_info=True)

@@ -59,21 +59,39 @@ def frame_number(value, rate):
     return result
 
 
-def write_csv(path, doc):
+def _spreadsheet_text(text):
+    # Keep formula-like notes as text in spreadsheet readers. The extra tab
+    # is reversible only for fields explicitly marked by our own exporter.
+    prefix = text.lstrip()[:1]
+    return bool(prefix and prefix in '=+-@＝＋－＠') or text.startswith(('\t','\r','\n'))
+
+
+def write_csv(path, doc, *, markers=None):
+    from timeline_annotations import Annotations
+    if markers is None:
+        markers = Annotations.from_state(doc.state).markers
     fields = ('Frame', 'Notes', 'Duration', 'Subject', 'FPS')
-    styles=dict(doc.state.marker_styles)
-    if styles: fields+=('Cadence Styles',)
+    styled = any(marker.styles for marker in markers)
+    if styled: fields+=('Cadence Styles',)
+    protected = any(_spreadsheet_text(m.text) or _spreadsheet_text(m.name) for m in markers)
+    if protected: fields+=('Cadence Text',)
     stream = io.StringIO(newline='')
-    writer = csv.writer(stream)
+    writer = csv.writer(stream, quoting=csv.QUOTE_ALL if protected else csv.QUOTE_MINIMAL)
     writer.writerow(fields)
-    notes = {f:(d,text) for f,d,text in doc.state.marker_notes}
-    names = dict(doc.state.marker_names)
-    for frame in doc.state.frame_markers:
-        duration, text = notes.get(frame,(1,''))
-        row=(frame+1,text,duration,names.get(frame,''),str(doc.fps))
-        if styles:
-            payload={'for':hashlib.sha256(text.encode('utf-8')).hexdigest(),'runs':styles[frame]} if frame in styles else None
+    for marker in markers:
+        notes, subject = marker.text, marker.name
+        flags = []
+        if _spreadsheet_text(notes):
+            notes = '\t' + notes
+            flags.append('Notes')
+        if _spreadsheet_text(subject):
+            subject = '\t' + subject
+            flags.append('Subject')
+        row=(marker.start+1,notes,marker.end-marker.start,subject,str(doc.fps))
+        if styled:
+            payload={'for':hashlib.sha256(marker.text.encode('utf-8')).hexdigest(),'runs':marker.styles} if marker.styles else None
             row+=(json.dumps(payload,separators=(',',':')) if payload else '',)
+        if protected: row+=('|'.join(flags),)
         writer.writerow(row)
     save_bytes(path,stream.getvalue().encode('utf-8-sig'))
 
@@ -104,6 +122,11 @@ def load_csv(path):
     rows = list(reader)
     if not rows or any(None in row or None in row.values() for row in rows):
         raise ValueError('Fichier de commentaires vide ou incomplet.')
+    if kind=='cadence' and 'Cadence Text' in header:
+        for row in rows:
+            for key in row['Cadence Text'].split('|'):
+                if key in ('Notes','Subject') and row[key].startswith('\t'):
+                    row[key]=row[key][1:]
     return kind, rows
 
 

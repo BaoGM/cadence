@@ -46,7 +46,8 @@ def test_native_menus_modes_timeline_and_clock(window, application):
     assert w.workspaces.mode=='read' and w.doc.state.second_track is not None
     application.processEvents()
     chrome.headers.show_reader()
-    assert abs(chrome.mode_group.mapToGlobal(chrome.mode_group.rect().center()).x()-w.mapToGlobal(w.rect().center()).x())<=2
+    assert chrome.file_group.x() > chrome.mode_group.geometry().right()
+    assert abs(chrome.mode_group.geometry().center().x()-chrome.top.rect().center().x())<=1
     w.toggle_fullscreen()
     assert not chrome.top.isVisible() and not chrome.view.isVisible()
     w.toggle_fullscreen()
@@ -266,8 +267,13 @@ def test_read_header_is_one_row_and_transport_enter_needs_no_poll(window,applica
         application.processEvents()
         c.headers.show_reader()
         if motion:=getattr(c.top,'entrance',None): motion.setCurrentTime(motion.duration())
-        controls=[c.menu_button,c.dock_button,c.language_button,*c.mode_buttons.values(),c.compare_button,
-                  c.sync_button,c.right_button,c.options_button]
+        controls=[c.menu_button,c.dock_button,c.language_button,*c.mode_buttons.values(),
+                  c.capture_button,c.right_button,c.options_button]
+        if c.view_more.isVisible():
+            assert all(b.defaultAction() in c.view_more.menu().actions() for b in (c.compare_button,c.sync_button,c.full_button))
+            controls.append(c.view_more)
+        else:
+            controls.extend((c.compare_button,c.sync_button,c.full_button))
         rectangles=[QRect(b.mapToGlobal(QPoint()),b.size()) for b in controls]
         for i,(button,rect) in enumerate(zip(controls,rectangles)):
             assert button.isVisible() and button.window() is c.headers.top

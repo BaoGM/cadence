@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 
-METHODS = ('held', 'blend', 'motion', 'rife', 'nvidia')
+METHODS = ('held', 'blend', 'motion', 'rife', 'nvidia', 'motion_detail')
 
 
 def points(value):

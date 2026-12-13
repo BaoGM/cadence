@@ -75,7 +75,7 @@ def test_simplified_context_toggle_preserves_workspace_and_saved_mode(window,app
     before={k:p.isHidden() for k,p in w.workspaces.panels.items()}; w.select(2,8)
     def toggle(y):
         menu=t.context_menu(QPointF(t.x_for(4),y))
-        action=next(a for a in menu.actions() if a.data()=='timeline_simple')
+        action=next(a for item in menu.actions() for a in (item.menu().actions() if item.menu() else [item]) if a.data()=='timeline_simple')
         assert action.isChecked()==bool(t.simple)
         action.trigger(); menu.deleteLater(); application.processEvents()
     toggle(t.track_y('video')+9)

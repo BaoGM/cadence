@@ -69,5 +69,19 @@
   "tests/test_panel_file_drops220.py",
   "tests/test_playback_clock220.py",
   "tests/test_scrub_bars220.py",
-  "tests/test_timeline_annotations220.py"
+  "tests/test_timeline_annotations220.py",
+  "tests/test_audit237.py",
+  "tests/test_bars240.py",
+  "tests/test_drawing_click237.py",
+  "tests/test_export_selection230.py",
+  "tests/test_file_places242.py",
+  "tests/test_interactions238.py",
+  "tests/test_invert_selection225.py",
+  "tests/test_playback_speed225.py",
+  "tests/test_support238.py",
+  "tests/test_time_warp238.py",
+  "tests/test_timeline_cost237.py",
+  "tests/test_track_animation241.py",
+  "tests/test_track_ui234.py",
+  "tests/test_tracks234.py"
 ]

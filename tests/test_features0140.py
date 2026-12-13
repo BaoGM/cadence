@@ -50,7 +50,9 @@ def test_reading_mode_restores_panels(window,application):
     assert w.timeline.x_for(w.doc.state.length)==w.timeline.track_right()
     assert w.timeline.frame_for(w.timeline.x_for(0))==0
     assert w.timeline.frame_for(w.timeline.x_for(w.doc.state.length))==w.doc.state.length-1
-    assert w.studio.file_group.isHidden() and w.library.isHidden() and w.edit_toolbar.isHidden()
+    # Both workspaces now expose file commands in the retractable header.
+    assert not w.studio.file_group.isHidden()
+    assert w.library.isHidden() and w.edit_toolbar.isHidden()
     assert w.timecode_overlay.isHidden() and not w.transport_widget.isHidden()
     w.workspaces.switch('edit'); application.processEvents()
     assert not w.timeline.simple and not w.studio.file_group.isHidden() and not w.library.isHidden()

@@ -127,18 +127,23 @@ def show_overlay(frame):
     user = ctypes.windll.user32
     user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
     user.GetWindow.restype = wintypes.HWND
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetAncestor.restype = wintypes.HWND
     user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
     user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                   ctypes.c_int, ctypes.c_int, wintypes.UINT]
     owner = int(frame.parentWidget().winId())
     hwnd = int(frame.winId())
-    # Keep the strip immediately above Cadence, below windows that overlap it.
+    # Qt can raise both the tool and its owner. Save their place below other visible windows.
     previous = user.GetWindow(owner, 3)  # GW_HWNDPREV
-    if previous == hwnd:
-        previous = user.GetWindow(hwnd, 3)
+    while previous and (not user.IsWindowVisible(previous) or user.GetAncestor(previous, 3) == owner):
+        previous = user.GetWindow(previous, 3)  # skip hidden windows and tools owned by Cadence
     if previous and user.GetWindowLongW(previous, -20) & 8:  # WS_EX_TOPMOST
         previous = None
     frame.show()
+    if previous:
+        user.SetWindowPos(owner, previous, 0, 0, 0, 0, 0x0213)
     user.SetWindowPos(hwnd, previous, 0, 0, 0, 0, 0x0213)  # no move, resize, activation or owner reorder
 
 
@@ -321,6 +326,8 @@ class HoverHeaders(QObject):
         if not host.isVisible():
             host.setWindowOpacity(0)
             show_overlay(host)
+            if host is self.top:
+                self.chrome.center_modes()
             offset = QPoint(0,18 if host is self.ruler else -18)
             slide_in(host.layout().itemAt(0).widget(),offset,host)
             self.reposition.start(0)
@@ -333,7 +340,6 @@ class HoverHeaders(QObject):
             self.reserve_top(self.chrome.top.height() if self.narrow_header() else 0)
         first,_=self.geometries()
         self.reveal(self.top,first)
-        self.chrome.center_modes()
 
     def update_hover(self, point=None):
         w=self.w

@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 PROJECT_BYTES = 64 * 1024 * 1024
+SETTINGS_BYTES = 4 * 1024 * 1024
 
 
 class ProjectSizeError(ValueError):
@@ -20,7 +21,17 @@ def read_json(path, size_limit, error):
         data = stream.read(file_size + 1)
         if len(data) > file_size:
             raise ValueError(error)
-    return json.loads(data.decode('utf-8'))
+    try:
+        return json.loads(data.decode('utf-8'))
+    except RecursionError:
+        raise ValueError('Fichier JSON invalide.') from None
+
+
+def read_object(path, limit=SETTINGS_BYTES, error='Fichier trop volumineux.'):
+    data = read_json(path, limit, error)
+    if not isinstance(data, dict):
+        raise ValueError('Fichier JSON invalide.')
+    return data
 
 
 def write_project(path, data):
@@ -28,7 +39,7 @@ def write_project(path, data):
     write_json_chunks(path, chunks, PROJECT_BYTES, 'Fichier de projet trop volumineux.')
 
 
-def write_json_chunks(path, chunks, size_limit, error):
+def write_json_chunks(path, chunks, size_limit, error, *, durable=False):
     target = Path(path)
     temporary = None
     try:
@@ -44,6 +55,9 @@ def write_json_chunks(path, chunks, size_limit, error):
                     if size > size_limit:
                         raise ProjectSizeError(error)
                     stream.write(encoded)
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
         temporary.replace(target)
     finally:
         if temporary is not None:

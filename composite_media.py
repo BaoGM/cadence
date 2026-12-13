@@ -3,28 +3,35 @@ from dataclasses import dataclass,replace
 import numpy as np
 from PySide6.QtCore import QRectF,QSize,Qt
 from PySide6.QtGui import QImage,QPainter
+from model import clip_at
+from time_warp import video_sample
 
 
-def canvas_size(state,media):
-    keys=list(dict.fromkeys(s.media for track in state.tracks for s in track.segments if s.media in media))
-    if state.second_track is not None: keys=[key for key in media if key in keys]
-    first=next((media[key] for key in keys if media[key].get('has_video',True)),None)
-    return (first['width'],first['height']) if first else (1280,720)
+def canvas_size(state, media):
+    keys = (segment.media for track in state.tracks for segment in track.segments)
+    if state.second_track is not None:
+        # Multiple tracks use library order so reordering them keeps the canvas size.
+        used = set(keys)
+        keys = (key for key in media if key in used)
+    first = next((media[key] for key in keys if key in media and media[key].get('has_video', True)), None)
+    return (first['width'], first['height']) if first else (1280, 720)
 
 
-def frame_layers(state,media,frame,identities=None):
-    result=[]
+def frame_layers(state, media, frame, identities=None):
+    result = []
     for track in state.tracks:
-        if identities is not None and track.info.id not in identities: continue
-        at=0
-        for segment in track.segments:
-            if at<=frame<at+segment.length:
-                if segment.media is not None and not segment.muted:
-                    from time_warp import video_sample
-                    info,index=video_sample(media[segment.media],segment,segment.source_frame(frame-at))
-                    result.append((track,segment,dict(info,read_alpha=True) if info.get('has_alpha') else info,index))
-                break
-            at+=segment.length
+        if identities is not None and track.info.id not in identities:
+            continue
+        hit = clip_at(track.segments, frame)
+        if hit is None:
+            continue
+        _, at, segment = hit
+        if segment.media is None or segment.muted:
+            continue
+        info, index = video_sample(media[segment.media], segment, segment.source_frame(frame - at))
+        if info.get('has_alpha'):
+            info = dict(info, read_alpha=True)
+        result.append((track, segment, info, index))
     return result
 
 
@@ -40,22 +47,31 @@ class LayerFrame:
         target=QImage(width,height,QImage.Format.Format_RGB888); target.fill(Qt.GlobalColor.black)
         painter=QPainter(target); painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         try:
-            for track,segment,rgb in reversed(self.layers):
+            for track, source, pixels in reversed(self.layers):
+                segment = source
                 if geometry is not None and track.info.id in (geometry_identity if isinstance(geometry_identity,tuple) else (geometry_identity,)):
-                    segment=replace(segment,crop=IDENTITY,placement=IDENTITY,rotation=0) if show_source else geometry
+                    segment=replace(source,crop=IDENTITY,placement=IDENTITY,rotation=0) if show_source else geometry
                 exposure=exposures.get(track.info.id,track.exposure) if exposures else track.exposure
                 if exposure:
-                    rgb=rgb.copy()
+                    rgb = pixels.copy(order='C')
                     rgb[:,:,:3]=exposure_lut(exposure)[rgb[:,:,:3]]
-                rgb=np.ascontiguousarray(rgb)
+                else:
+                    rgb = np.ascontiguousarray(pixels)
                 fmt=QImage.Format.Format_RGBA8888 if rgb.shape[2]==4 else QImage.Format.Format_RGB888
                 image=QImage(rgb.data,rgb.shape[1],rgb.shape[0],rgb.strides[0],fmt)
                 base=QImage(width,height,QImage.Format.Format_ARGB32_Premultiplied); base.fill(Qt.GlobalColor.transparent)
                 fit=image.size().scaled(QSize(width,height),Qt.AspectRatioMode.KeepAspectRatio)
-                p=QPainter(base); p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-                p.drawImage(QRectF((width-fit.width())/2,(height-fit.height())/2,fit.width(),fit.height()),image); p.end()
-                x,y,cw,ch=rect_pixels(segment.crop,width,height)
-                crop=base.copy(x,y,min(cw,width-x),min(ch,height-y))
+                p = QPainter(base)
+                try:
+                    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                    p.drawImage(QRectF((width-fit.width())/2,(height-fit.height())/2,fit.width(),fit.height()),image)
+                finally:
+                    p.end()
+                if segment.crop == IDENTITY:
+                    crop = base
+                else:
+                    x, y, cw, ch = rect_pixels(segment.crop, width, height)
+                    crop = base.copy(x, y, min(cw, width - x), min(ch, height - y))
                 dx,dy,dw,dh=rect_pixels(segment.placement,width,height)
                 fit=crop.size().scaled(QSize(dw,dh),Qt.AspectRatioMode.KeepAspectRatio)
                 painter.save()
@@ -77,11 +93,16 @@ def decode_layers(reader,layers,size,cancel):
 
 
 class MixedPCM:
-    def __init__(self,state,media,fps):
+    def __init__(self,state,media,fps,*,source_keys=None):
         from model import TimelinePCM,sample_at
         self.parts=[]; self.samples=sample_at(state.length,fps)
         try:
-            for track in state.tracks: self.parts.append(TimelinePCM(track.audible,media,fps))
+            for track in state.tracks:
+                segments = track.audible
+                if source_keys is not None:
+                    segments = tuple(s if s.media is None or s.media in source_keys else replace(s, muted=True)
+                                     for s in segments)
+                self.parts.append(TimelinePCM(segments,media,fps))
         except BaseException:
             self.close(); raise
 

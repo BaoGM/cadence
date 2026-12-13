@@ -19,9 +19,11 @@ import zipfile
 from contextlib import contextmanager
 
 from updates import UpdateCancelled, version_tuple
+from project_io import read_object, write_json_chunks
 
 
 STORE = '.cadence-updates'
+STATE_BYTES = 1024 * 1024
 
 
 def base_executable(executable=None):
@@ -133,8 +135,7 @@ def verify_signature(message, signature):
 
 def read_state(store):
     try:
-        state=json.loads((store/'state.json').read_text('utf-8'))
-        if not isinstance(state,dict): raise ValueError('Invalid update state')
+        state=read_object(store/'state.json', STATE_BYTES, 'Invalid update state')
         for name in ('active','pending','failed','previous','installed','installing','cleanup','rollback_active'):
             if state.get(name): version_tuple(state[name])
         if 'prune' in state:
@@ -145,10 +146,8 @@ def read_state(store):
 
 
 def write_state(store,state):
-    temp=store/'state.tmp'
-    with temp.open('w',encoding='utf-8') as stream:
-        json.dump(state,stream); stream.flush(); os.fsync(stream.fileno())
-    os.replace(temp,store/'state.json')
+    write_json_chunks(store/'state.json', json.JSONEncoder().iterencode(state),
+                      STATE_BYTES, 'Invalid update state', durable=True)
 
 
 @contextmanager

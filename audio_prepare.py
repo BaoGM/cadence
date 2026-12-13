@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
-import json,logging,subprocess,tempfile,threading,time,uuid
+import json,logging,subprocess,tempfile,threading,time,weakref
 from pathlib import Path
 from fractions import Fraction
 from model import RATE,sample_at
 from media_inputs import local_input_args
+from project_io import read_object, write_json_chunks
 
-_locks={}
+_locks=weakref.WeakValueDictionary()
 _guard=threading.Lock()
+MANIFEST_BYTES=1024*1024
 
 
 def create_audio_file(path,size):
@@ -21,12 +23,8 @@ def create_audio_file(path,size):
 
 def write_manifest(data):
     path=Path(data['audio']).with_name('media.json')
-    temporary=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
-    try:
-        temporary.write_text(json.dumps(dict(data,id=path.parent.name),ensure_ascii=False,indent=2),encoding='utf-8')
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    chunks=json.JSONEncoder(ensure_ascii=False,indent=2).iterencode(dict(data,id=path.parent.name))
+    write_json_chunks(path,chunks,MANIFEST_BYTES,'Fichier trop volumineux.')
 
 
 def prepare_audio(data,progress=None,cancel=None):
@@ -47,9 +45,12 @@ def prepare_audio(data,progress=None,cancel=None):
             if file_lock.error()!=QLockFile.LockError.LockFailedError: raise OSError('Verrouillage du cache audio impossible.')
         if cancel.is_set(): raise Cancelled()
         try:
-            cached=json.loads(path.with_name('media.json').read_text(encoding='utf-8'))
-            if not cached.get('audio_pending') and path.stat().st_size==expected:
-                return dict(data,audio_pending=False,waveform=cached['waveform'])
+            cached=read_object(path.with_name('media.json'),MANIFEST_BYTES)
+            waveform=path.with_name('waveform-v1.npy')
+            if (cached.get('audio_pending') is False and cached.get('audio')==str(path)
+                    and cached.get('waveform')==str(waveform) and waveform.is_file()
+                    and path.stat().st_size==expected):
+                return dict(data,audio_pending=False,waveform=str(waveform))
         except (OSError,ValueError,KeyError): pass
         started=time.perf_counter(); samples=expected//4
         af=f'asetpts=PTS-{data.get("video_start",0):.12f}/TB,aresample={RATE}:async=1:first_pts=0'+audio_filter(data.get('cadence'))+f',apad,atrim=end_sample={samples}'

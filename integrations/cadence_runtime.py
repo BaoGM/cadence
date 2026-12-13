@@ -46,9 +46,19 @@ def endpoint_path():
     return value
 
 
-def read_json(path):
-    with io.open(fs_path(path), 'r', encoding='utf-8') as stream:
-        return json.load(stream)
+def read_json(path, limit=65536):
+    with io.open(fs_path(path), 'rb') as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size > limit:
+            raise ValueError('Cadence metadata too large')
+        data = stream.read(size + 1)
+        if len(data) != size:
+            raise ValueError('Cadence metadata changed while reading')
+    try:
+        return json.loads(data.decode('utf-8'))
+    except RuntimeError:
+        # Older Maya versions do not have a separate RecursionError class.
+        raise ValueError('Invalid Cadence metadata')
 
 
 def finite(value):

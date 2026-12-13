@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import argparse
 import json
+import os
+import re
 from pathlib import Path
 import shutil
 import zipfile
@@ -46,6 +48,22 @@ def validate_build(directory, payload):
     return evidence, identity
 
 
+def checked_version(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}', value):
+        raise ValueError('Unexpected release version')
+    return value
+
+
+def ci_paths(output, version):
+    prefix = 'Cadence-' + checked_version(version) + '-'
+    names = ('Setup.exe', 'Windows.zip', 'sources.zip', 'third-party-sources.zip',
+             'sha256.json', 'provenance.json')
+    paths = [output / (prefix + suffix) for suffix in names]
+    if any(p.is_symlink() or p.is_junction() or not p.is_file() or not p.stat().st_size for p in paths):
+        raise ValueError('Missing or linked CI artifact')
+    return '\n'.join('dist/unsigned/' + p.name for p in paths)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Package verified unsigned Cadence artifacts.')
     parser.add_argument('--build-dir', type=Path, default=SOURCE / '.build')
@@ -55,12 +73,14 @@ def main():
     parser.add_argument('--sign-update', choices=('preview','stable'), help='Sign the portable update descriptor with the release operator’s Windows key.')
     parser.add_argument('--web-demo', type=Path, help='Public standalone HTML demo archive with bundled demonstration media.')
     args = parser.parse_args()
+    if os.getenv('GITHUB_ACTIONS') == 'true' and (args.sign_update or args.web_demo):
+        parser.error('The unsigned build cannot sign updates or attach a demo')
     directory, output = args.build_dir.resolve(), args.output.resolve()
     payload = directory / 'dist/Cadence'
     evidence, identity = validate_build(directory, payload)
     lock = json.loads((SOURCE / 'packaging/third-party.lock.json').read_text(encoding='utf-8'))
     verify_tree(args.dependency_root, lock['files'])
-    version = evidence['version']
+    version = checked_version(evidence['version'])
     output.mkdir(parents=True, exist_ok=True)
     stage = directory / 'release/Cadence'
     if stage.exists():
@@ -89,6 +109,8 @@ def main():
     report = audit(stage)
     portable = output / f'Cadence-{version}-Windows.zip'
     archive(portable, {f'Cadence/{f.relative_to(stage).as_posix()}': f for f in stage.rglob('*') if f.is_file()})
+    if not args.sign_update:
+        check_zip(portable)
     installer = build(version, stage, output, args.compiler)
     artifacts = {f.name: sha256(f) for f in (sources, third, portable, installer)}
     if args.web_demo:
@@ -110,6 +132,12 @@ def main():
                   'verification_sha256': sha256(directory / 'verification.json'), 'audit': report, 'artifacts': artifacts}
     (output / f'Cadence-{version}-provenance.json').write_text(json.dumps(provenance, indent=2), encoding='utf-8')
     (output / f'Cadence-{version}-sha256.json').write_text(json.dumps(artifacts, indent=2), encoding='utf-8')
+    if os.getenv('GITHUB_ACTIONS') == 'true':
+        if output != (SOURCE / 'dist/unsigned').resolve():
+            raise ValueError('Unexpected CI output directory')
+        paths = ci_paths(output, version)
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            stream.write(f'paths<<END\n{paths}\nEND\n')
     print(json.dumps({'version': version, 'status': 'unsigned', 'artifacts': artifacts}, indent=2))
 
 

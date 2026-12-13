@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
-import json, logging
+import logging
+from project_io import read_object
 from preferences import preference_path, write_file
 
 
@@ -7,9 +8,8 @@ def path(): return preference_path().with_name('playback.json')
 
 
 def load(window):
-    try: data=json.loads(path().read_text(encoding='utf-8'))
+    try: data=read_object(path())
     except (OSError,ValueError): data={}
-    if not isinstance(data,dict): data={}
     volume=data.get('volume',80)
     if type(volume) not in (int,float) or not 0<=volume<=100: volume=80
     window.volume.setValue(round(volume)); window.volume.setMuted(data.get('muted') is True)

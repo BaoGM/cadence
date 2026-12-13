@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import hashlib
-import json
+from project_io import read_object
 import logging
 import os
 from pathlib import Path
@@ -80,8 +80,7 @@ def runtime_hashes(runtime):
 def verify_staged(store,version):
     from update_store import signed_message,verify_signature
     descriptor=plain(store/(version+'.json'))
-    if descriptor.stat().st_size>65536: raise ValueError('Oversized update descriptor')
-    manifest=json.loads(descriptor.read_bytes())
+    manifest=read_object(descriptor,65536,'Oversized update descriptor')
     if manifest['version']!=version: raise ValueError('Wrong staged version')
     verify_signature(signed_message(version,manifest['size'],manifest['sha256'],manifest['preview']),manifest['signature'])
     folder=plain(store/version)

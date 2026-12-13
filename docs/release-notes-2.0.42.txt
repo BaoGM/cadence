@@ -1,0 +1,23 @@
+Cadence 2.0.42 · Windows
+
+Français
+
+- Jusqu’à cinq pistes média. Glissez un titre ou utilisez Alt sur une zone vide pour prévisualiser le nouvel ordre.
+- Vitesse de lecture avec conservation de la hauteur du son, sélection et export de plages, Time Warp avec édition directe de la courbe et sélection de plusieurs points.
+- Commandes Lecture et Édition centrées, capture accessible depuis la barre supérieure et menus contextuels réorganisés.
+- Favoris dans le sélecteur de fichiers, suppression des raccourcis de test obsolètes et stabilisation du changement de langue.
+- Journaux enrichis et accès au support depuis le menu Aide. Une copie du ticket et les pièces jointes restent disponibles localement.
+- Mises à jour des composants de lecture et contrôles renforcés des archives de construction.
+
+Pour les projets de trois à cinq pistes, utilisez une version compatible récente. Conservez une copie avant de reprendre un montage avec une version antérieure.
+
+English
+
+- Up to five media tracks. Drag a track title or Alt-drag empty space to preview the new order.
+- Pitch-preserving playback speed, range selection and export, direct Time Warp curve editing and multi-point selection.
+- Centered Playback and Edit controls, toolbar capture and reorganized context menus.
+- Favorite folders in file dialogs, cleanup of obsolete test shortcuts and improvements to language switching.
+- Expanded diagnostics and support from the Help menu. A local copy of each ticket and its attachments remains available.
+- Updated playback components and stronger validation of build archives.
+
+Projects with three to five tracks need a recent compatible version. Keep a backup before reopening a project in an older version.

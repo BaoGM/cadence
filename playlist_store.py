@@ -7,9 +7,13 @@ from pathlib import Path
 import uuid
 
 from preferences import preference_path
+from project_io import read_object, write_json_chunks
 
 
 VIDEO_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.wmv', '.gif'}
+LIBRARY_BYTES = 16 * 1024 * 1024
+LIBRARY_LIMIT_ERROR = 'Bibliothèque de listes trop volumineuse.'
+MAX_ENTRIES = 10000
 
 
 def canonical(path):
@@ -80,12 +84,11 @@ class PlaylistStore:
         self.path = Path(path) if path else preference_path().with_name('playlists.json')
         self.entries = []
         if self.path.exists():
-            if self.path.stat().st_size > 16 * 1024 * 1024: raise ValueError('Bibliothèque de listes trop volumineuse.')
-            data = json.loads(self.path.read_text(encoding='utf-8'))
-            if not isinstance(data, dict) or data.get('format') != 'cadence-playlists' or data.get('version') != 1:
+            data = read_object(self.path, LIBRARY_BYTES, LIBRARY_LIMIT_ERROR)
+            if data.get('format') != 'cadence-playlists' or data.get('version') != 1:
                 raise ValueError('Bibliothèque de listes incompatible.')
             entries = data.get('entries')
-            if not isinstance(entries, list) or len(entries) > 10000: raise ValueError('Bibliothèque de listes invalide.')
+            if not isinstance(entries, list) or len(entries) > MAX_ENTRIES: raise ValueError('Bibliothèque de listes invalide.')
             ids = set()
             for item in entries:
                 if not isinstance(item, dict) or item.get('kind') not in ('folder', 'list'):
@@ -109,13 +112,12 @@ class PlaylistStore:
             raise ValueError('Chemins de vidéos invalides.')
 
     def commit(self, entries):
-        text = json.dumps(dict(format='cadence-playlists', version=1, entries=entries), ensure_ascii=False, indent=2)
+        if len(entries) > MAX_ENTRIES:
+            raise ValueError(LIBRARY_LIMIT_ERROR)
+        payload = dict(format='cadence-playlists', version=1, entries=entries)
+        chunks = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).iterencode(payload)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + '.' + uuid.uuid4().hex + '.tmp')
-        try:
-            temporary.write_text(text, encoding='utf-8'); temporary.replace(self.path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        write_json_chunks(self.path, chunks, LIBRARY_BYTES, LIBRARY_LIMIT_ERROR)
         self.entries = entries
 
     def entry(self, identity):

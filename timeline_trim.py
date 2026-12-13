@@ -44,7 +44,7 @@ class TimelineTrim:
                 return
             video_height = t.video_height(track)
             if track.info.audio_expanded and y >= top + video_height - 3:
-                lane, top, height = 'audio', top + video_height - 3, 20
+                lane, top, height = 'audio', top + video_height - 3, t.audio_height - 2
             else:
                 lane, height = 'video', video_height - 6
         segments = track.segments if lane == 'video' else track.audio

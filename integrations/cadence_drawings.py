@@ -40,7 +40,7 @@ def load_bundle(path, root):
     if os.path.getsize(path) > 64 * 1024 * 1024:
         raise ValueError('Drawing transfer too large')
     folder = os.path.dirname(path)
-    data = read_json(path)
+    data = read_json(path, 64 * 1024 * 1024)
     if not isinstance(data, dict) or data.get('version') != 1 or data.get('mode') not in ('native', 'images', 'blue_pencil', 'grease_pencil'):
         raise ValueError('Unsupported drawing transfer')
     for name in ('owner', 'revision'):

@@ -259,8 +259,12 @@ class DrawController(QObject):
         w=self.win
         if w.editing_text() or w.job: return
         st=w.doc.state
-        if a is None or isinstance(a,bool): a,b=st.selection or (st.position,st.position+1)
-        if w.doc.commit('Supprimer les marqueurs',replace(st,frame_markers=tuple(f for f in st.frame_markers if not a<=f<b))): w.refresh(); w.request_frame()
+        if a is None or isinstance(a,bool):
+            ranges=st.selection_ranges() or ((st.position,st.position+1),)
+        else:
+            ranges=((a,b),)
+        remaining=tuple(f for f in st.frame_markers if not any(start<=f<end for start,end in ranges))
+        if w.doc.commit('Supprimer les marqueurs',replace(st,frame_markers=remaining)): w.refresh(); w.request_frame()
     def add_single_key(self):
         w=self.win
         if w.editing_text() or w.job or not w.timeline.can_add_at_cursor(False): return
@@ -717,4 +721,3 @@ class DrawController(QObject):
             center=self.selection.display_transform(rect).map(QPointF(*self.size_point)); painter.save(); pen=QPen(QColor('#ffffff'),1); pen.setCosmetic(True); painter.setPen(pen); painter.setBrush(Qt.BrushStyle.NoBrush); painter.drawEllipse(center,radius,radius); painter.restore()
         if self.text_drag:
             path=QPainterPath(); path.addRect(self.pending_text_rect()); self.selection.paint_outline(painter,rect,path)
-

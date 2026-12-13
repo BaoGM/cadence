@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Offline release checks. Never include matching bytes in error messages."""
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import io
 import re
 import zipfile
@@ -32,8 +32,11 @@ FIELD_START = re.compile(rb'api[_-]?key|access[_-]?token|refresh[_-]?token|clien
 
 
 def check_name(name):
-    relative = PurePosixPath(name.replace('\\', '/'))
-    if relative.is_absolute() or ':' in name or '..' in relative.parts or any(PRIVATE.fullmatch(p) for p in relative.parts):
+    relative = PurePosixPath(name)
+    if (not relative.parts or relative.is_absolute() or relative.as_posix() != name
+            or re.search(r'[\\:<>"|?*\x00-\x1f]', name)
+            or any(p.endswith(('.', ' ')) or PureWindowsPath(p).is_reserved()
+                   or PRIVATE.fullmatch(p) for p in relative.parts)):
         raise ValueError('Unsafe path or private file in distribution')
     if relative.suffix.lower() == '.log' and relative.as_posix() not in VENDOR_LOGS:
         raise ValueError('Unexpected log in distribution')
@@ -78,15 +81,25 @@ def check_file(path, name):
 
 def check_zip(package, *, nested=True):
     with zipfile.ZipFile(package) as archive:
-        for item in archive.infolist():
-            check_name(item.filename)
-            if item.is_dir():
-                continue
+        entries = archive.infolist()
+        if not entries or len(entries) > 25_000 or sum(i.file_size for i in entries) > 2_000_000_000:
+            raise ValueError('Unexpected release archive size')
+        seen = set()
+        for item in entries:
+            name = item.orig_filename.removesuffix('/')
+            check_name(name)
+            if name.casefold() in seen:
+                raise ValueError('Duplicate ZIP member')
+            seen.add(name.casefold())
             if item.external_attr >> 28 == 0xA:
                 raise ValueError('Linked ZIP member')
+            if item.is_dir():
+                if item.file_size:
+                    raise ValueError('Unexpected ZIP directory contents')
+                continue
             with archive.open(item) as stream:
-                if nested and item.filename.lower().endswith('/cadence-sources.zip'):
-                    if item.file_size > 128 * 1024**2:
+                if PurePosixPath(name).name.casefold() == 'cadence-sources.zip':
+                    if not nested or item.file_size > 128 * 1024**2:
                         raise ValueError('Unexpected source archive size')
                     check_zip(io.BytesIO(stream.read()), nested=False)
                 else:

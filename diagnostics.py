@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import faulthandler
 import atexit
+from collections import deque
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -9,9 +10,98 @@ import re
 import sys
 import threading
 import time
+import traceback
 
 _ready=False
 _fault_file=None
+_startup_complete=threading.Event()
+_events=None
+
+
+class EventBuffer:
+    """Keep transient UI data bounded. Flush as one record off the UI thread."""
+    def __init__(self):
+        self.pending = deque(maxlen=256)
+        self.started = time.monotonic()
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, name='InteractionLog', daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while True:
+            done = self.stop.wait(.2)
+            count = len(self.pending)
+            if count:
+                # Only this thread removes items. Producers may overwrite the oldest entry.
+                batch = [self.pending.popleft() for _ in range(count)]
+                lines = [f'+{stamp:.3f}s ' + (message % args) for stamp, message, args in batch]
+                if count == self.pending.maxlen:
+                    lines.insert(0, 'Queue saturated, earlier events may be missing')
+                logging.info('UI %s', '\n    '.join(lines))
+            if done:
+                return
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=1.)
+
+
+def trace(message, *args):
+    if _events is not None:
+        _events.pending.append((time.monotonic() - _events.started, message, args))
+
+
+class PreviewStats:
+    """Aggregate request latency, superseded responses and pending playback ticks."""
+    def __init__(self, window):
+        self.window = window
+        self.started = self.last = time.monotonic()
+        self.requested = 0.
+        self.reset()
+        if _events is not None:
+            from PySide6.QtCore import QTimer
+            self.timer = QTimer(window)
+            self.timer.timeout.connect(self.pulse)
+            self.timer.start(1000)
+
+    def reset(self):
+        self.requests = self.frames = self.stale = self.pending_ticks = 0
+        self.total = self.peak = 0.
+
+    def request(self):
+        self.requests += 1
+        self.requested = time.monotonic()
+
+    def ready(self, current):
+        if not current:
+            self.stale += 1
+        elif self.requested:
+            elapsed = time.monotonic() - self.requested
+            self.total += elapsed
+            self.peak = max(self.peak, elapsed)
+            self.frames += 1
+            self.requested = 0.
+
+    def pulse(self):
+        now = time.monotonic()
+        if now - self.last > 1.75:
+            trace('Timer gap=%.3fs frame=%s running=%s job=%s', now-self.last,
+                  self.window.doc.state.position, self.window.transport.running, bool(self.window.job))
+        self.last = now
+        if now - self.started >= 10:
+            self.flush()
+
+    def flush(self):
+        now = time.monotonic()
+        if self.requests or self.frames or self.stale or self.pending_ticks:
+            cache = self.window.frame_cache
+            trace('Preview span=%.2fs requests=%d ready=%d stale=%d waiting_ticks=%d '
+                  'latency_ms_avg=%.2f peak=%.2f frame=%d cache_MiB=%.1f/%.1f',
+                  now-self.started, self.requests, self.frames, self.stale, self.pending_ticks,
+                  1000*self.total/max(self.frames, 1), 1000*self.peak, self.window.doc.state.position,
+                  cache.bytes/1048576, cache.budget/1048576)
+            self.reset()
+        self.started = now
 
 class DiagnosticFormatter(logging.Formatter):
     def __init__(self):
@@ -37,8 +127,17 @@ def log_directory():
     if os.environ.get('CADENCE_CACHE'): return Path(os.environ['CADENCE_CACHE']).parent/'logs'
     return Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'CadenceStudio-2'/'logs'
 
-def initialize(version=None):
-    global _ready,_fault_file
+def _report_slow_start():
+    # Inspect the Python thread with the GIL held. An asynchronous native stack
+    # walk can interrupt Qt or a module import while its frame is changing.
+    while not _startup_complete.wait(8):
+        frame=sys._current_frames().get(threading.main_thread().ident)
+        if frame is not None:
+            logging.warning('Startup still in progress:\n%s',''.join(traceback.format_stack(frame)))
+            del frame
+
+def initialize(version=None, *, watch_startup=True):
+    global _ready,_fault_file,_events
     if _ready: return
     directory=log_directory(); directory.mkdir(parents=True,exist_ok=True)
     handler=DiagnosticHandler(directory/'cadence.log',maxBytes=2*1024*1024,backupCount=3,encoding='utf-8')
@@ -51,11 +150,15 @@ def initialize(version=None):
     faults=directory/f'faults-{os.getpid()}.log'
     _fault_file=faults.open('a',encoding='utf-8')
     faulthandler.enable(_fault_file,all_threads=True)
-    faulthandler.dump_traceback_later(8,repeat=True,file=_fault_file)
+    if watch_startup:
+        threading.Thread(target=_report_slow_start,name='StartupDiagnostics',daemon=True).start()
     session_start = time.monotonic()
+    _events = EventBuffer()
     def close_faults():
+        _events.close()
         logging.info('Session ended: runtime=%.1fs', time.monotonic()-session_start)
-        faulthandler.cancel_dump_traceback_later(); faulthandler.disable(); _fault_file.close()
+        _startup_complete.set()
+        faulthandler.disable(); _fault_file.close()
         try:
             if faults.stat().st_size==0: faults.unlink()
         except OSError: pass
@@ -67,7 +170,7 @@ def initialize(version=None):
                  sys.version.split()[0],faults.name)
 
 def startup_ready(start):
-    if _ready: faulthandler.cancel_dump_traceback_later()
+    if _ready: _startup_complete.set()
     logging.info('Startup event loop ready: %.3fs',time.perf_counter()-start)
 
 class StartupTimer:

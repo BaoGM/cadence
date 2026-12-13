@@ -14,10 +14,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from studio_icons import icon
 from time_warp import METHODS, mapping, normalized, target, video_sample
-from ui_text import tr
+from ui_text import language, tr
 
 
 METHOD_LABELS=('Poses d’origine','Fondu','Mouvement (CPU)','RIFE','NVIDIA NvOFFRUC')
+
+
+def local(fr,en):
+    return en if language()=='en' else fr
 
 
 def reverse_axis(curve, last):
@@ -74,13 +78,12 @@ class SourceFrameSpin(QDoubleSpinBox):
 
 
 class CurveView(QWidget):
-    picked=Signal(int)
-    moved=Signal(int,int)
-    added=Signal(int,int)
     def __init__(self,parent):
         super().__init__(parent)
         self.editor=parent
         self.drag=False
+        self.mode=None
+        self.selection_box=None
         font=self.font()
         font.setPixelSize(10)
         metrics=QFontMetrics(font)
@@ -89,6 +92,9 @@ class CurveView(QWidget):
         self.setMinimumHeight(106)
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
         self.setAccessibleName(tr('Courbe temporelle'))
+        self.setToolTip(local(
+            'Glissez sur la courbe pour ajouter un point, ailleurs pour parcourir la vidéo.\nMaj + glisser pour sélectionner plusieurs points. Maj + clic pour en ajouter ou en retirer.',
+            'Drag the curve to add a point, or drag elsewhere to scrub.\nShift + drag to select points. Shift + click to add or remove a point.'))
 
     def box(self):
         return QRectF(self.left_margin,14,max(1,self.width()-self.left_margin-self.right_margin),
@@ -129,27 +135,129 @@ class CurveView(QWidget):
         p.setPen(QPen(QColor('#68e0cf'),2))
         for a,z in zip(nodes,nodes[1:]): p.drawLine(a,z)
         for i,node in enumerate(nodes):
-            p.setBrush(QColor('#f5b66e' if i==e.selected else '#16272d'))
+            p.setBrush(QColor('#f5b66e' if i in e.selection else '#16272d'))
             p.drawEllipse(node,4.5,4.5)
+        if self.selection_box is not None:
+            p.setPen(QPen(QColor('#68e0cf'),1,Qt.DashLine))
+            p.setBrush(QColor(104,224,207,36))
+            p.drawRect(self.selection_box)
+
+    def hit(self,pos):
+        nodes=[self.pixel(x,y) for x,y,_ in self.editor.curve]
+        def distance2(v): return v.x()**2+v.y()**2
+        i=min(range(len(nodes)),key=lambda i:distance2(nodes[i]-pos))
+        if distance2(nodes[i]-pos)<=11**2: return 'point',i
+        # A screen-space threshold stays usable on steep segments and long shots.
+        nearest=14**2
+        result=('scrub',None)
+        for i,(a,b) in enumerate(zip(nodes,nodes[1:])):
+            v=b-a
+            t=max(0,min(1,QPointF.dotProduct(pos-a,v)/distance2(v)))
+            projection=a+v*t
+            d=distance2(pos-projection)
+            if d<=nearest:
+                left=self.editor.curve[i][0]
+                right=self.editor.curve[i+1][0]
+                if right-left>1:
+                    result=('insert',max(left+1,min(right-1,self.coordinates(projection)[0])))
+                    nearest=d
+        return result
 
     def mousePressEvent(self,event):
         if event.button()!=Qt.LeftButton: return
         e=self.editor
-        e.drag_saved=False
-        distances=[(self.pixel(x,y)-event.position()).manhattanLength() for x,y,_ in e.curve]
-        i=min(range(len(distances)),key=distances.__getitem__)
-        if distances[i]<=16:
-            self.drag=True; self.picked.emit(i)
-        else: e.scrub.setValue(self.coordinates(event.position())[0])
+        e.pause()
+        self.origin=event.position()
+        self.mode,self.index=self.hit(self.origin)
+        if event.modifiers() & Qt.ShiftModifier:
+            self.toggle=self.index if self.mode=='point' else None
+            self.mode='box'
+        elif self.mode=='point':
+            e.pick(self.index,group=e.selection if self.index in e.selection else None)
+            self.original=e.curve
+        else:
+            e.scrub.setValue(self.coordinates(self.origin)[0])
 
     def mouseMoveEvent(self,event):
-        if self.drag: self.moved.emit(*self.coordinates(event.position()))
+        if self.mode is None or not event.buttons() & Qt.LeftButton: return
+        pos=event.position()
+        e=self.editor
+        if self.mode=='scrub':
+            e.scrub.setValue(self.coordinates(pos)[0])
+            return
+        if not self.drag and (pos-self.origin).manhattanLength()<4: return
+        if self.mode=='box':
+            self.selection_box=QRectF(self.origin,pos).normalized()
+            self.update()
+            return
+        if not self.drag:
+            self.drag=True
+            e.drag_saved=False
+            if self.mode=='insert':
+                _,y,_=knot_at(e.curve,self.index)
+                previous=e.curve
+                e.add_point(self.index,y)
+                if e.curve is previous:
+                    self.mode=None
+                    self.drag=False
+                    return
+                self.original=e.curve
+        # Always calculate the displacement from the press, even after clamping.
+        b=self.box()
+        delta=pos-self.origin
+        dx=round(delta.x()*e.last/b.width())
+        dy=round(-delta.y()*(e.high-e.low)/b.height())
+        e.translate(self.original,dx,dy,e.low,e.high)
 
     def mouseReleaseEvent(self,event):
+        if event.button()!=Qt.LeftButton: return
+        e=self.editor
+        if self.mode=='box':
+            if self.selection_box is not None:
+                group={i for i,(x,y,_) in enumerate(e.curve) if self.selection_box.contains(self.pixel(x,y))}
+                if group: e.pick(min(group),False,group)
+                else: e.pick(e.selected,False)
+            elif self.toggle is not None:
+                group=e.selection ^ {self.toggle}
+                if group: e.pick(self.toggle if self.toggle in group else min(group),False,group)
+            self.selection_box=None
+            self.update()
+        elif self.mode=='point' and not self.drag:
+            e.pick(self.index,False)
+        self.mode=None
         self.drag=False
+        e.finish_gesture()
 
     def mouseDoubleClickEvent(self,event):
-        if event.button()==Qt.LeftButton: self.added.emit(*self.coordinates(event.position()))
+        if event.button()==Qt.LeftButton:
+            self.editor.pause()
+            self.editor.add_point(*self.coordinates(event.position()))
+
+
+class ScrubImage(QLabel):
+    def __init__(self,editor):
+        super().__init__()
+        self.editor=editor
+        self.origin=None
+        self.setCursor(Qt.SizeHorCursor)
+        self.setToolTip(local('Glissez horizontalement pour parcourir la vidéo.',
+                              'Drag horizontally to scrub the video.'))
+
+    def mousePressEvent(self,event):
+        if event.button()!=Qt.LeftButton: return
+        self.editor.pause()
+        self.origin=event.position().x()
+        self.frame=self.editor.scrub.value()
+
+    def mouseMoveEvent(self,event):
+        if self.origin is None or not event.buttons() & Qt.LeftButton: return
+        delta=(event.position().x()-self.origin)*self.editor.last/max(1,self.width())
+        self.editor.scrub.setValue(self.frame+round(delta))
+
+    def mouseReleaseEvent(self,event):
+        if event.button()==Qt.LeftButton:
+            self.origin=None
+            self.editor.finish_gesture()
 
 
 class WarpPreview(QThread):
@@ -192,7 +300,7 @@ class WarpPreview(QThread):
                     with self.condition:
                         while self.pending is None and not self.stopping: self.condition.wait()
                         if self.stopping: return
-                        serial,curve,frame,raw,existing=self.pending; self.pending=None
+                        serial,curve,frame,raw,existing,draft=self.pending; self.pending=None
                         self.cancel=threading.Event()
                         cancel=self.cancel
                     try:
@@ -202,6 +310,9 @@ class WarpPreview(QThread):
                             a=reader.read(dict(info,proxy_width=small['proxy_width'],proxy_height=small['proxy_height']),index)
                         else:
                             base,frac,method=mapping(curve,frame)
+                            if draft and method not in ('held','blend'):
+                                base+=int(frac>=.5)
+                                frac=0
                             a=reader.read(small,base)
                             if frac and method!='held':
                                 b=reader.read(small,base+1)
@@ -234,6 +345,8 @@ class WarpDialog(QDialog):
         self.merged_local=self.curve
         self.merged_curve=clip.warp
         self.selected=0
+        self.selection={0}
+        self.draft=False
         self.serial=0
         self.images=None
         self.playing=False
@@ -249,13 +362,15 @@ class WarpDialog(QDialog):
             column.setContentsMargins(0,0,0,0)
             media.addWidget(pane,1)
             panel=QLabel(tr(title)); panel.setAlignment(Qt.AlignCenter); column.addWidget(panel)
-            screen=QLabel(); screen.setMinimumSize(55,55); screen.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
+            screen=ScrubImage(self); screen.setMinimumSize(55,55); screen.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
             screen.setStyleSheet('background:#0d1116'); screen.setAlignment(Qt.AlignCenter); column.addWidget(screen,1)
             self.screens.append((panel,screen))
         row=QHBoxLayout();box.addLayout(row)
         self.play=QPushButton(); self.play.setIcon(icon('play')); self.play.setAccessibleName(tr('Lecture'))
         self.play.clicked.connect(self.toggle_play);row.addWidget(self.play)
         self.scrub=QSlider(Qt.Horizontal); self.scrub.setRange(0,self.last); row.addWidget(self.scrub,1)
+        self.scrub.sliderPressed.connect(self.pause)
+        self.scrub.sliderReleased.connect(self.finish_gesture)
         self.readout=QLabel();row.addWidget(self.readout)
         self.compare=QCheckBox('A/B');self.compare.setChecked(True);self.compare.toggled.connect(self.compare_changed);row.addWidget(self.compare)
         row=QHBoxLayout();box.addLayout(row)
@@ -264,11 +379,13 @@ class WarpDialog(QDialog):
         self.presets.addItems([tr(v) for v in ('Personnalisé','Vitesse normale','Pose tenue et ralenti','Lecture inversée')])
         self.presets.activated.connect(self.preset);row.addWidget(self.presets)
         self.graph=CurveView(self);box.addWidget(self.graph,2)
-        self.graph.picked.connect(self.pick);self.graph.moved.connect(self.move_point);self.graph.added.connect(self.add_point)
         row=QHBoxLayout();box.addLayout(row)
         self.add=QPushButton(tr('Ajouter un point'));self.add.clicked.connect(self.add_here);row.addWidget(self.add)
         self.remove=QPushButton(tr('Retirer le point'));self.remove.clicked.connect(self.remove_point);row.addWidget(self.remove)
         row.addStretch()
+        self.reset=QPushButton(tr('Réinitialiser'))
+        self.reset.setToolTip(local('Rétablir la vitesse normale du plan.', 'Restore normal speed for this clip.'))
+        self.reset.clicked.connect(lambda:self.preset(1));row.addWidget(self.reset)
         form=QFormLayout();box.addLayout(form)
         row=QHBoxLayout()
         self.x=QSpinBox();self.y=SourceFrameSpin();self.y.setDecimals(6)
@@ -278,6 +395,9 @@ class WarpDialog(QDialog):
         form.addRow(tr('Image du montage'),row)
         row=QHBoxLayout()
         self.method=QComboBox();self.method.addItems([tr(m) for m in METHOD_LABELS]);row.addWidget(self.method,1)
+        self.method.addItem(local('Mouvement détaillé (CPU)','Detailed motion (CPU)'))
+        self.method.setToolTip(local('Mouvement détaillé utilise des blocs plus petits pour les traits fins et les panoramiques. Le calcul peut être plus lent.',
+                                     'Detailed motion uses smaller blocks for fine lines and pans. Rendering may take longer.'))
         self.engine_button=QPushButton('…');self.engine_button.setFixedWidth(32)
         self.engine_button.setToolTip(tr('Choisir le moteur local'));self.engine_button.clicked.connect(self.choose_engine)
         row.addWidget(self.engine_button);form.addRow(tr('Interpolation du segment'),row)
@@ -308,52 +428,79 @@ class WarpDialog(QDialog):
             self.merged_local=self.curve
         return self.merged_curve
 
-    def pick(self,i,seek=True):
+    def pick(self,i,seek=True,group=None):
         self.selected=i
+        self.selection=set(group or (i,))
         x,y,method=self.curve[i]
-        inner=0<i<len(self.curve)-1
+        left,right=self.horizontal_limits(self.curve)
         with QSignalBlocker(self.x),QSignalBlocker(self.y):
-            self.x.setRange(self.curve[i-1][0]+1 if inner else x,self.curve[i+1][0]-1 if inner else x)
-            self.x.setValue(x);self.x.setEnabled(inner);self.y.setValue(y)
-        self.remove.setEnabled(inner)
-        if seek: self.scrub.setValue(x)
+            self.x.setRange(x+left,x+right)
+            self.x.setValue(x);self.x.setEnabled(left!=right);self.y.setValue(y)
+        self.remove.setEnabled(any(0<j<len(self.curve)-1 for j in self.selection))
+        self.remove.setText(tr('Retirer le point') if len(self.selection)==1 else local('Retirer les points','Remove points'))
+        if seek:
+            with QSignalBlocker(self.scrub): self.scrub.setValue(x)
         self.refresh()
 
-    def changed(self,new,i,seek=True,preset=0):
+    def snapshot(self):
+        return self.curve,self.selected,self.current_preset,frozenset(self.selection)
+
+    def changed(self,new,i,seek=True,preset=0,group=None):
         new=tuple(new)
         if new==self.curve:
             if preset:
                 self.current_preset=preset
                 self.presets.setCurrentIndex(preset)
+                self.pick(i,seek)
             return
         try: merged=self.clip.warp if new==self.initial else merge_visible_curve(self.clip,new)
         except ValueError as exc:
-            self.pick(self.selected,False)
+            self.pick(self.selected,False,self.selection)
             self.presets.setCurrentIndex(self.current_preset)
             self.status.setText(tr(str(exc)));self.status.show()
             return
         if not self.graph.drag or not getattr(self,'drag_saved',False):
-            self.undo_values.append((self.curve,self.selected,self.current_preset))
+            self.undo_values.append(self.snapshot())
             self.undo_values=self.undo_values[-100:]
         self.drag_saved=self.graph.drag
         self.redo_values.clear()
         self.low=min(self.low,math.floor(min(y for _,y,_ in new)))
         self.high=max(self.high,math.ceil(max(y for _,y,_ in new)))
         self.merged_local,self.merged_curve=new,merged
-        self.curve=new;self.current_preset=preset;self.presets.setCurrentIndex(preset);self.pick(i,seek)
+        self.curve=new;self.current_preset=preset;self.presets.setCurrentIndex(preset);self.pick(i,seek,group)
 
     def history(self,redo):
+        if self.graph.mode is not None: return
         source,to=(self.redo_values,self.undo_values) if redo else (self.undo_values,self.redo_values)
         if source:
-            to.append((self.curve,self.selected,self.current_preset))
-            self.curve,i,self.current_preset=source.pop()
+            to.append(self.snapshot())
+            self.curve,i,self.current_preset,group=source.pop()
             self.presets.setCurrentIndex(self.current_preset)
-            self.pick(i)
+            self.pick(i,group=group)
+
+    def horizontal_limits(self,curve):
+        if 0 in self.selection or len(curve)-1 in self.selection: return 0,0
+        left=max(curve[i-1][0]+1-curve[i][0] for i in self.selection if i-1 not in self.selection)
+        right=min(curve[i+1][0]-1-curve[i][0] for i in self.selection if i+1 not in self.selection)
+        return left,right
+
+    def translate(self,curve,dx,dy,low,high):
+        left,right=self.horizontal_limits(curve)
+        dx=max(left,min(right,dx))
+        values=[curve[i][1] for i in self.selection]
+        dy=max(low-min(values),min(high-max(values),dy))
+        c=list(curve)
+        for i in self.selection:
+            x,y,method=curve[i]
+            c[i]=(x+dx,y+dy,method)
+        if tuple(c)==self.curve:
+            with QSignalBlocker(self.y): self.y.setValue(self.curve[self.selected][1])
+            return
+        self.changed(c,self.selected,group=self.selection)
 
     def move_point(self,x,y):
-        i=self.selected;old,_,method=self.curve[i]
-        x=max(self.curve[i-1][0]+1,min(self.curve[i+1][0]-1,x)) if 0<i<len(self.curve)-1 else old
-        c=list(self.curve);c[i]=(x,y,method);self.changed(c,i)
+        old_x,old_y,_=self.curve[self.selected]
+        self.translate(self.curve,x-old_x,y-old_y,0,self.info['frames']-1)
 
     def add_point(self,x,y):
         if not 0<x<self.last: return
@@ -365,8 +512,8 @@ class WarpDialog(QDialog):
         x=self.scrub.value();base,frac,_=mapping(self.stored_curve(),self.clip.source_frame(x));self.add_point(x,base+frac)
 
     def remove_point(self):
-        i=self.selected
-        if 0<i<len(self.curve)-1: self.changed(self.curve[:i]+self.curve[i+1:],i-1)
+        removed=self.selection-{0,len(self.curve)-1}
+        if removed: self.changed([p for i,p in enumerate(self.curve) if i not in removed],min(removed)-1)
 
     def preset(self,i):
         if not i:
@@ -381,7 +528,7 @@ class WarpDialog(QDialog):
 
     def change_method(self,index):
         i=self.segment();x,y,_=self.curve[i]
-        c=list(self.curve);c[i]=(x,y,METHODS[index]);self.changed(c,self.selected,False)
+        c=list(self.curve);c[i]=(x,y,METHODS[index]);self.changed(c,self.selected,False,group=self.selection)
 
     def choose_engine(self):
         method=self.curve[self.segment()][2]
@@ -394,14 +541,23 @@ class WarpDialog(QDialog):
         if not hasattr(self,'worker'): return
         at=self.scrub.value();raw=self.clip.source_frame(at)
         curve=self.stored_curve()
-        base,frac,_=mapping(curve,raw)
+        base,frac,sampler=mapping(curve,raw)
         method=self.curve[self.segment()][2];self.method.setCurrentIndex(METHODS.index(method))
         self.engine_button.setVisible(method in ('rife','nvidia'))
-        self.readout.setText(f'{at}  →  {base+frac:.2f}'.rstrip('0').rstrip('.'))
+        existing=bool(self.clip.warp and self.curve==self.initial)
+        gesture=(self.graph.mode is not None or self.scrub.isSliderDown() or
+                 any(screen.origin is not None for _,screen in self.screens))
+        self.draft=bool(gesture and not existing and frac and sampler not in ('held','blend'))
+        self.readout.setText(f'{at}  {"≈" if self.draft else "→"}  {base+frac:.2f}'.rstrip('0').rstrip('.'))
         self.graph.update();self.serial+=1
         self.requested_at=time.monotonic()
-        self.worker.request((self.serial,curve,raw,raw,
-                             bool(self.clip.warp and self.curve==self.initial)))
+        self.worker.request((self.serial,curve,raw,raw,existing,self.draft))
+
+    def pause(self):
+        if self.playing: self.toggle_play()
+
+    def finish_gesture(self):
+        if self.draft: self.refresh()
 
     def received(self,serial,a,b):
         if serial!=self.serial: return

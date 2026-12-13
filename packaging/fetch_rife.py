@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
-import urllib.request
 import zipfile
 
 from build_inputs import SOURCE, sha256
+from fetch_release_inputs import download
 
 
 def main():
@@ -27,8 +27,7 @@ def main():
         archive = args.archive
         if archive is None:
             archive = stage / 'upstream.zip'
-            with urllib.request.urlopen(spec['archive'], timeout=120) as src, archive.open('wb') as out:
-                shutil.copyfileobj(src, out)
+            download(spec['archive'], archive, 512 * 1024**2)
         if sha256(archive) != spec['archive_sha256']:
             raise ValueError('Unexpected RIFE upstream archive')
         with zipfile.ZipFile(archive) as upstream:

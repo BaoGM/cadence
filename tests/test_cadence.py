@@ -460,7 +460,7 @@ def test_timeline_context_menu_track(prepared):
         def choose():
             menu=app.activePopupWidget(); assert isinstance(menu,QMenu)
             try:
-                action=next(a for a in menu.actions() if a.text()=='Supprimer l’audio'); action.trigger()
+                action=next(a for item in menu.actions() if item.menu() for a in item.menu().actions() if a.text()=='Supprimer l’audio'); action.trigger()
             finally: menu.close()
         QTimer.singleShot(50,choose)
         point=QPoint(round(t.x_for(6)),t.track_y('audio')+9)
@@ -626,7 +626,8 @@ def test_movable_panels_and_unified_open(monkeypatch):
             dock=win.panel_widgets()[key]; assert isinstance(dock,QDockWidget)
             assert dock.features() & QDockWidget.DockWidgetFeature.DockWidgetMovable
             dock.setFloating(True); app.processEvents(); assert dock.isFloating()
-            dock.setFloating(False)
+            dock.setFloating(False); app.processEvents()
+            assert not dock.isFloating()
         calls=[]; monkeypatch.setattr(QFileDialog,'getOpenFileNames',lambda *a,**k:(['a.mp4','b.mov'],'')); win.append_paths=lambda paths:calls.append(paths)
         win.open_video(); assert calls==[['a.mp4','b.mov']]
         assert not any('Retirer la sélection' in b.text() for b in win.findChildren(QPushButton))
@@ -815,22 +816,35 @@ def test_volume_slider_mute_and_keyboard():
     finally: v.close()
 
 @pytest.mark.parametrize('simple',[False,True])
-def test_timeline_ruler_context_units(simple):
+def test_timeline_ruler_context_units(simple, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from PySide6.QtGui import QContextMenuEvent
     from PySide6.QtCore import QPoint,QTimer
     from widgets import Timeline
     app=QApplication.instance() or QApplication([]); timeline=Timeline(); timeline.simple=simple; timeline.show()
+    app.processEvents()
+    build_menu=timeline.context_menu
+    shown=[]
+    def observe_menu(pos):
+        menu=build_menu(pos)
+        def choose():
+            QTimer.singleShot(0,menu.close)
+            shown.append([action.data() for action in menu.actions()])
+            for action in menu.actions():
+                if action.data()=='units_'+unit:
+                    action.trigger()
+                    break
+        # A native popup can lose focus before an arbitrary timer fires.
+        menu.aboutToShow.connect(choose)
+        return menu
+    monkeypatch.setattr(timeline,'context_menu',observe_menu)
     try:
         for unit in ('frames','time'):
-            def choose(expected=unit):
-                menu=app.activePopupWidget()
-                try:
-                    assert [a.data() for a in menu.actions()][:2]==['units_time','units_frames']
-                    assert any(a.data()=='timeline_simple' for a in menu.actions())
-                    next(a for a in menu.actions() if a.data()=='units_'+expected).trigger()
-                finally: menu.close()
-            QTimer.singleShot(30,choose); point=QPoint(timeline.track_left()+20,timeline.ruler_y()+10); timeline.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse,point,timeline.mapToGlobal(point)))
+            shown.clear()
+            point=QPoint(timeline.track_left()+20,timeline.ruler_y()+10)
+            timeline.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse,point,timeline.mapToGlobal(point)))
+            assert len(shown)==1 and shown[0][:2]==['units_time','units_frames']
+            assert 'timeline_simple' in shown[0] and 'units_'+unit in shown[0]
             assert timeline.units==unit
     finally: timeline.close()
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from dataclasses import dataclass, replace
+from bisect import bisect_right
 from itertools import groupby
 
 from drawing import insert_keys, overlay_keys, remove_key_range, slice_keys
@@ -12,6 +13,30 @@ class Marker:
     name: str
     text: str
     styles: tuple
+
+
+def markers_in_export(markers, ranges):
+    """Map original marker spans onto the joined, chronological export ranges."""
+    starts = []
+    offsets = []
+    length = 0
+    for start, end in ranges:
+        starts.append(start)
+        offsets.append(length)
+        length += end - start
+
+    def output_frame(frame):
+        index = bisect_right(starts, frame) - 1
+        if index < 0:
+            return 0
+        return offsets[index] + min(frame, ranges[index][1]) - starts[index]
+
+    result = []
+    for marker in markers:
+        start, end = output_frame(marker.start), output_frame(marker.end)
+        if start < end:
+            result.append(replace(marker, start=start, end=end))
+    return tuple(result)
 
 
 def combine_markers(markers):

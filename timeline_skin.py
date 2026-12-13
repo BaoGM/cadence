@@ -49,7 +49,7 @@ def flag(p, x, y, height=11, color=AMBER):
     paint_icon(p, QRectF(x-3, y-1, height+3, height+3), 'mark', color)
 
 
-def headers(t, p):
+def headers(t, p, preview=None):
     width = t.track_header_width()
     p.fillRect(QRectF(0, 0, width, t.height()), QColor(HEAD))
     ruler_y = t.ruler_y()
@@ -57,7 +57,7 @@ def headers(t, p):
     if not t.state or not t.state.selection:
         label(p, QRectF(10, ruler_y, width - 16, t.ruler_height()-1), tr('Temps'), MUTED, 11, True)
     if not t.simple:
-        for y, height, title in ((0, t.marker_lane_height, 'Marqueurs'), (t.marker_lane_height,t.drawing_lane_height,'Clés de dessin')):
+        for y, height, title in ((0, t.marker_lane_height, 'Marqueurs'), (t.marker_lane_height,t.drawing_lane_height,'Dessins')):
             if y == 0:
                 flag(p, 10, 5)
             else:
@@ -66,13 +66,23 @@ def headers(t, p):
             tone = MUTED if t.can_add_at_cursor(y==0) else '#556472'
             paint_icon(p, QRectF(width-23,y+(height-15)/2,15,15), 'plus', tone)
             line(p, 0, y+height-.5, t.width(), y+height-.5, BORDER)
-    rows = [(t.active_media,t.media_top(),t.height()-t.media_top())] if t.simple else t.media_rows()
+    if preview:
+        paint_reorder(t, p, preview)
+    else:
+        rows = [(t.active_media,t.media_top(),t.height()-t.media_top())] if t.simple else t.media_rows()
+        media_headers(t, p, rows)
+    line(p, width - .5, 0, width - .5, t.height(), '#333f4c')
+
+
+def media_headers(t, p, rows):
+    width = t.track_header_width()
+    controls_right = t.media_header_right()
     for track, y, height in rows:
         if t.simple and getattr(t, 'cross_origin', None) and t.gesture in ('move', 'copy', 'transfer'):
-            track = next((other for other in t.state.tracks if other.info.id != t.cross_origin[0]), track)
+            track = t.next_media_track(t.cross_origin[0])
         chosen = track.info.id in getattr(t, 'selected_media_ids', (t.active_media.info.id,))
         top = y if t.simple else y - 3
-        h = height if t.simple else t.video_height(track)
+        h = height - (t.audio_height if not t.simple and track.info.audio_expanded else 0)
         if chosen or getattr(t, 'cross_target', None) == track.info.id:
             p.fillRect(QRectF(0, top, width, h), QColor('#223438'))
             p.fillRect(QRectF(0, top, 2, h), QColor(MINT))
@@ -83,16 +93,40 @@ def headers(t, p):
                 paint_icon(p, QRectF(width-25,cy-7,14,14), 'down', MUTED)
         else:
             paint_icon(p, QRectF(6,cy-7,14,14), 'down' if track.info.audio_expanded else 'right', MINT if chosen else MUTED)
-            paint_icon(p, QRectF(width-25,cy-8,16,16), 'sound' if track.info.audio_enabled else 'mute', MUTED if track.info.audio_enabled else AMBER)
-        label(p, QRectF(28, top, width - 57, h), tr(track.info.name), MINT if chosen else '#bfccd9', 12, bold=True)
+            paint_icon(p, QRectF(controls_right-25,cy-8,16,16), 'sound' if track.info.audio_enabled else 'mute', MUTED if track.info.audio_enabled else AMBER)
+        label(p, QRectF(28, top, controls_right - 57, h), tr(track.info.name), MINT if chosen else '#bfccd9', 12, bold=True)
         if not t.simple and track.info.audio_expanded:
             audio_y = top + h
-            paint_icon(p, QRectF(12,audio_y+4,13,13), 'wave', '#9cb5b2')
-            label(p, QRectF(31, audio_y, width - 36, 22), tr('Audio'), MUTED, 11)
+            size = min(13, t.audio_height-2)
+            paint_icon(p, QRectF(12,audio_y+(t.audio_height-size)/2,size,size), 'wave', '#9cb5b2')
+            label(p, QRectF(31, audio_y, controls_right - 36, t.audio_height), tr('Audio'), MUTED, 10 if t.audio_height<16 else 11)
             line(p, 0, audio_y - .5, t.width(), audio_y - .5, BORDER)
         if not t.simple:
             line(p, 0, top+height-.5, t.width(), top+height-.5, BORDER)
-    line(p, width - .5, 0, width - .5, t.height(), '#333f4c')
+
+
+def paint_reorder(t, p, preview):
+    p.save()
+    p.setClipRect(0, t.media_top(), t.width(), t.height()-t.media_top())
+    p.fillRect(t.rect(), QColor('#10181f'))
+    for row in preview.rows():
+        track, y, height = row
+        top = y - 3
+        lifted = track.info.id == t.media_title_drag[0]
+        if lifted:
+            p.fillRect(0, top-3, t.width(), height+6, QColor(0, 0, 0, 75))
+        p.fillRect(0, top, t.width(), height, QColor('#1d343a' if lifted else BASE))
+        p.fillRect(0, top, t.track_header_width(), height, QColor(HEAD))
+        media_headers(t, p, (row,))
+        p.save()
+        p.setClipRect(t.track_left(), top, t.track_width(), height, Qt.IntersectClip)
+        tracks(t, p, (row,))
+        p.restore()
+        if lifted:
+            p.setPen(QPen(QColor(MINT), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(QRectF(.5, top+.5, t.width()-1, height-1))
+    p.restore()
 
 
 def ruler_ticks(t):
@@ -120,7 +154,7 @@ def ruler(t, p):
     left, top = t.track_left(), t.ruler_y()
     p.fillRect(QRectF(t.track_header_width(), top, t.width() - t.track_header_width(), t.ruler_height()), QColor(RULER))
     if not t.simple:
-        line(p, 0, top + 25.5, t.width(), top + 25.5, BORDER)
+        line(p, 0, t.media_top() - .5, t.width(), t.media_top() - .5, BORDER)
     if not t.state or not t.state.length:
         return
     p.setFont(font(10, True))
@@ -134,9 +168,9 @@ def ruler(t, p):
         x = left + compact_tick_center(x-left, 2, ratio) if t.simple else x+.5
         if large:
             if not t.simple:
-                line(p, x, top + 19, x, top + 25, '#788794')
+                line(p, x, t.media_top() - 6, x, t.media_top() - 1, '#788794')
                 if x > left + 1:
-                    line(p, x, top + 26, x, t.height(), '#27313b')
+                    line(p, x, t.media_top(), x, t.height(), '#27313b')
                     line(p, x, 0, x, top, '#2b3540')
             text = str(round(frame)) if t.units == 'frames' else (f'{round(frame / t.fps):02d}s' if major >= t.fps else t.tick_label(round(frame)))
             label_width = metrics.horizontalAdvance(text) + 2
@@ -147,7 +181,7 @@ def ruler(t, p):
                 labels.pop()
             labels.append((area,text))
         elif not t.simple:
-            line(p, x, top + 22, x, top + 25, '#475561')
+            line(p, x, t.media_top() - 3, x, t.media_top() - 1, '#475561')
     t.ruler_text_left=labels[0][0].left() if labels else left
     for area,text in labels:
         if any(area.intersects(badge.adjusted(-2,0,2,0)) for _,badge,_ in readouts): continue
@@ -222,7 +256,7 @@ def card(p, t, rect, segment, meta, selected, lower, expanded):
         width = p.fontMetrics().horizontalAdvance(duration) + 2
         label(p, QRectF(right - width, text_y, width, text_h), duration, '#b4c2c8', 10, True, align=Qt.AlignRight | Qt.AlignVCenter)
         right -= width + 6
-    label(p, QRectF(text_x, text_y, right - text_x, text_h), meta.get('name', '') + (tr(' · DÉSACTIVÉ') if segment.muted else ''), '#d7eaeb', 11 if t.simple else 12)
+    label(p, QRectF(text_x, text_y, right - text_x, text_h), meta.get('name', '') + (tr(' · DÉSACTIVÉ') if segment.muted else ''), '#d7eaeb', 11 if text_h < 16 else 12)
     p.restore()
 
 
@@ -231,7 +265,8 @@ def waveform(p, t, segment, media, y, x1, x2, enabled):
         return
     left, right = max(t.track_left(), x1), min(t.track_right(), x2)
     wave = t.wave.get(segment.media)
-    mid = y + 11
+    mid = y + t.audio_height / 2
+    amplitude = t.audio_height / 2 - 2
     tint = '#61716f' if segment.muted or not enabled else '#68aa9e'
     line(p, left, mid, right, mid, tint)
     if wave is None or not len(wave):
@@ -242,7 +277,7 @@ def waveform(p, t, segment, media, y, x1, x2, enabled):
         offset = min(segment.length-1,(x - x1) / max(1, x2 - x1) * segment.length)
         frame = segment.source_frame(offset)
         idx = max(0, min(len(wave) - 1, int(frame / frames * len(wave))))
-        amp = min(9, float(wave[idx]) * 9)
+        amp = min(amplitude, float(wave[idx]) * amplitude)
         path.moveTo(x, mid - amp)
         path.lineTo(x, mid + amp)
     p.setPen(QPen(QColor(tint), 1.3, Qt.SolidLine, Qt.FlatCap))
@@ -339,11 +374,12 @@ def simple_ticks(t,p,spans):
             p.drawLines(lines)
 
 
-def tracks(t, p):
-    for track, y, height in t.media_rows():
+def tracks(t, p, rows=None):
+    for track, y, height in t.media_rows() if rows is None else rows:
         track=t.clip_trim.displayed_track(track)
         lower = track.info.id != t.state.tracks[0].info.id
-        h = t.video_height(track) - 6
+        video_height = t.video_height(track) if rows is None else height - (t.audio_height if track.info.audio_expanded else 0)
+        h = video_height - 6
         selected_tracks = getattr(t, 'selected_media_ids', (t.active_media.info.id,))
         ranges = t.state.selection_ranges(track.info.id) if track.info.id in selected_tracks and t.selection_track != 'drawing' else ()
         ranges = t.clip_trim.selection_ranges(track, ranges)
@@ -362,13 +398,13 @@ def tracks(t, p):
                 last_pixel = math.floor(x1)
                 meta = t.media.get(seg.media, {})
                 if kind == 'audio':
-                    waveform(p, t, seg, meta, y + t.video_height(track) - 3, x1, x2, track.info.audio_enabled)
+                    waveform(p, t, seg, meta, y + video_height - 3, x1, x2, track.info.audio_enabled)
                     continue
                 left = max(t.track_left() + 1.5, x1 + 2)
                 right = min(t.track_right() - .5, x2 - 2)
                 rect = QRectF(left, y + .5, max(1, right - left), h)
                 chosen = any(a <= at and b >= at + seg.length for a, b in ranges)
-                card(p, t, rect, seg, meta, chosen, lower, track.info.audio_expanded)
+                card(p, t, rect, seg, meta, chosen, lower, track.info.audio_expanded and h >= 36)
         for a, b in ranges:
             left = max(t.track_left(), t.x_for(a))
             right = min(t.track_right(), t.x_for(b))
@@ -542,9 +578,12 @@ def paint(t, p):
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.SmoothPixmapTransform)
     p.fillRect(t.rect(), QColor(BASE))
-    headers(t, p)
+    preview = t.reorder_preview if t.reorder_preview and t.reorder_preview.destination else None
+    headers(t, p, preview)
     readouts=ruler(t, p)
     if not t.state or not t.state.length:
+        if preview:
+            return
         y=t.media_top()
         height=t.height()-y if t.simple else min(t.height()-y,t.video_height(t.active_media))
         label(p,QRectF(t.track_left()+8,y,t.track_width()-16,height),tr('Votre montage apparaîtra ici.'),MUTED,11,align=Qt.AlignCenter)
@@ -555,7 +594,8 @@ def paint(t, p):
         simple_media(t,p)
         t.drawing_track.paint_simple(p)
     else:
-        tracks(t,p)
+        if not preview:
+            tracks(t,p)
         t.paint_current_highlight(p)
         t.paint_hover_highlight(p)
         t.drawing_track.paint(p)

@@ -8,12 +8,13 @@ permissions:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
       PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Prepare verified Python runtime
@@ -23,7 +24,7 @@ jobs:
         run: python packaging/test_release_privacy.py
       - name: Install pinned Python dependencies
         run: |
-          python -m pip install --only-binary=:all: --require-hashes -r requirements-build.lock
+          python -m pip --isolated install --only-binary=:all: --require-hashes -r requirements-build.lock
       - name: Prepare verified Windows toolchain
         shell: pwsh
         run: ./packaging/bootstrap_windows.ps1
@@ -40,14 +41,12 @@ jobs:
         shell: pwsh
         run: python packaging/build_windows.py --msvc-root "$env:CADENCE_MSVC_ROOT" --qt-root "$env:CADENCE_QT_ROOT"
       - name: Assemble unsigned artifacts
+        id: package
         run: python packaging/release.py --dependency-root .deps/release-inputs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cadence-unsigned-${{ github.sha }}
-          path: |
-            dist/unsigned/*.exe
-            dist/unsigned/*.zip
-            dist/unsigned/*-sha256.json
-            dist/unsigned/*-provenance.json
+          path: ${{ steps.package.outputs.paths }}
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14

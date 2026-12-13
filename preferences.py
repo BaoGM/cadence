@@ -2,6 +2,7 @@
 from __future__ import annotations
 from ui_text import tr
 import json, os
+from project_io import SETTINGS_BYTES, read_object, write_json_chunks
 from pathlib import Path
 from PySide6.QtCore import Qt,QObject,Signal,QTimer,QSignalBlocker
 from PySide6.QtGui import QKeySequence
@@ -122,12 +123,13 @@ def preference_path():
     return Path(os.environ['CADENCE_PREFS']) if os.environ.get('CADENCE_PREFS') else Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'CadenceStudio-2'/'preferences.json'
 
 def load_preferences(registry):
-    try: return validate(json.loads(preference_path().read_text(encoding='utf-8')),registry)
+    try: return validate(read_object(preference_path()),registry)
     except (OSError,ValueError,TypeError): return defaults(registry)
 
 def write_file(path,data):
     path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
-    tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8'); tmp.replace(path)
+    chunks = json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(data)
+    write_json_chunks(path, chunks, SETTINGS_BYTES, 'Fichier trop volumineux.')
 
 def save_preferences(data): write_file(preference_path(),data)
 
@@ -406,8 +408,7 @@ class ShortcutDialog(QDialog):
         path,_=QFileDialog.getOpenFileName(self,tr('Importer les raccourcis'),'',tr('Raccourcis Cadence (*.json)'))
         if not path: return
         try:
-            if Path(path).stat().st_size>1024*1024: raise ValueError('Fichier trop volumineux.')
-            data=validate(json.loads(Path(path).read_text(encoding='utf-8')),self.registry)
+            data=validate(read_object(path,1024*1024),self.registry)
             data.update(self.general_preferences())
             self.populate(data)
         except (OSError,ValueError,TypeError) as error: QMessageBox.warning(self,tr('Import impossible'),tr(str(error)))

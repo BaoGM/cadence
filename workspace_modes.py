@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from ui_text import tr
-import json
+from project_io import read_object
 from PySide6.QtCore import Qt,QObject,QSignalBlocker,QByteArray,QTimer,QEvent
 from PySide6.QtGui import QShortcut,QKeySequence
 from PySide6.QtWidgets import QDockWidget, QCheckBox, QDialog, QVBoxLayout, QGridLayout, QLabel, QDialogButtonBox
@@ -23,7 +23,7 @@ class WorkspaceModes(QObject):
         self.library_pages={}
         self.simple={'read':True,'edit':False}; self.layouts={}; self.layout_versions={}; self.editable={'read':False,'edit':False}
         try:
-            data=json.loads(self.path.read_text(encoding='utf-8'))
+            data=read_object(self.path)
             sides=data.get('side_history',{})
             if isinstance(sides,dict):
                 w.studio.side_history={k:list(dict.fromkeys('library' if n=='comparison' else n for n in v if n in ('library','drawing','comparison')))
@@ -110,16 +110,32 @@ class WorkspaceModes(QObject):
         self.apply('read' if all_modes else self.mode); self.capture(); self.save()
     def configure(self):
         d=QDialog(self.w); d.setWindowTitle(tr('Options des modes Lecture / Édition'))
-        root=QVBoxLayout(d); root.setContentsMargins(18,18,18,16); root.setSpacing(18); grid=QGridLayout(); grid.setHorizontalSpacing(28); grid.setVerticalSpacing(10); root.addLayout(grid); boxes={}
+        root=QVBoxLayout(d); root.setContentsMargins(18,18,18,16); root.setSpacing(14); grid=QGridLayout(); grid.setHorizontalSpacing(28); grid.setVerticalSpacing(10); root.addLayout(grid); boxes={}
         names={'transport':'Commandes de lecture','timecode':'Time code','timeline':'Timeline','drawing':'Dessin','library':'Liste de lecture et médias','tools':'Barre d’outils'}
+        from studio_dialogs import style_inspector
+        style_inspector(d)
+        grid.addWidget(QLabel(tr('Panneaux')),0,0)
         self.capture()
         for col,(mode,title) in enumerate((('read','Lecture'),('edit','Édition')),1):
-            grid.addWidget(QLabel(tr(title)),0,col,Qt.AlignmentFlag.AlignCenter)
+            header=QLabel(tr(title))
+            header.setStyleSheet('font-weight:600;color:#68e0cf;' if mode==self.mode else 'font-weight:600;')
+            grid.addWidget(header,0,col,Qt.AlignCenter)
             for row,key in enumerate(self.panels,1):
                 if col==1: grid.addWidget(QLabel(tr(names.get(key,key))),row,0)
-                box=QCheckBox(); box.setChecked(self.profiles[mode][key]); boxes[mode,key]=box; grid.addWidget(box,row,col,Qt.AlignmentFlag.AlignCenter)
+                box=QCheckBox(); box.setAccessibleName(tr(title)+" · "+tr(names.get(key,key))); box.setChecked(self.profiles[mode][key]); boxes[mode,key]=box; grid.addWidget(box,row,col,Qt.AlignmentFlag.AlignCenter)
             if col==1: grid.addWidget(QLabel(tr('Timeline allégée')),len(self.panels)+1,0)
-            box=QCheckBox(); box.setChecked(self.simple[mode]); boxes[mode,'simple']=box; grid.addWidget(box,len(self.panels)+1,col,Qt.AlignmentFlag.AlignCenter)
+            box=QCheckBox(); box.setAccessibleName(tr(title)+' · '+tr('Timeline allégée')); box.setChecked(self.simple[mode]); boxes[mode,'simple']=box; grid.addWidget(box,len(self.panels)+1,col,Qt.AlignmentFlag.AlignCenter)
+            reset=QDialogButtonBox(QDialogButtonBox.Reset)
+            button=reset.button(QDialogButtonBox.Reset)
+            button.setText(tr('Réinitialiser'))
+            button.setToolTip(tr(title))
+            button.setAutoDefault(False)
+            def defaults(checked=False,m=mode):
+                for key,value in self.default_profiles[m].items():
+                    boxes[m,key].setChecked(value)
+                boxes[m,'simple'].setChecked(m=='read')
+            button.clicked.connect(defaults)
+            grid.addWidget(reset,len(self.panels)+2,col,Qt.AlignCenter)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel); buttons.accepted.connect(d.accept); buttons.rejected.connect(d.reject); root.addWidget(buttons)
         from dialogs import ButtonStyle
         d.button_style=ButtonStyle('Fusion'); d.button_style.setParent(d); buttons.setCenterButtons(True)

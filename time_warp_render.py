@@ -130,11 +130,12 @@ class Samples:
             run_tool(exe,args,self.cancel)
         else:
             output=directory/'bank.nut'
-            if method=='motion':
+            if method in ('motion','motion_detail'):
                 # Replicated end poses supply the lookahead required by minterpolate.
                 padded=(max(64,w+w%2),max(64,h+h%2))
+                detail=':mb_size=8:mc_mode=aobmc:vsbmc=1' if method=='motion_detail' else ''
                 filters=(f'pad={padded[0]}:{padded[1]},tpad=start=1:start_mode=clone:stop=3:stop_mode=clone,'
-                         f'minterpolate=fps={fps*4}:mi_mode=mci,trim=start_frame=4,setpts=PTS-STARTPTS,'
+                         f'minterpolate=fps={fps*4}:mi_mode=mci{detail},trim=start_frame=4,setpts=PTS-STARTPTS,'
                          f'format=bgr0,crop={w}:{h}:0:0')
                 run_ffmpeg(['-i',str(group),'-vf',filters,'-c:v','ffv1','-g','1',str(output)],cancel=self.cancel)
             else:

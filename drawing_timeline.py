@@ -71,8 +71,8 @@ class DrawingTimeline(QObject):
         t.add_marker_actions(menu,x)
         return menu
     def add_clipboard_actions(self,menu,x):
-        t=self.t; frame=t.frame_for(x); key=self.hit(x); selection=t.state.selection
-        span=selection if selection and selection[0]<=frame<selection[1] else (key.start,key.end) if key else None
+        t=self.t; frame=t.frame_for(x); key=self.hit(x)
+        span=t.state.selected_range_at(frame) or ((key.start,key.end) if key else None)
         has_keys=bool(span and any(k.start<span[1] and k.end>span[0] for k in t.state.drawings))
         clipboard_length=getattr(t,'drawing_clipboard_length',0)
         commands=[('paste','Coller la clé'),('copy','Copier la clé'),('cut','Couper la clé')]
@@ -136,6 +136,9 @@ class DrawingTimeline(QObject):
             else: self.mode=t.update_range_drag(self.start_frame,e.modifiers())
             e.accept(); return True
         if kind==QEvent.Type.MouseMove:
+            if self.mode and not e.buttons() & Qt.LeftButton:
+                self.cancel()
+                return False
             if not self.mode:
                 self.hover_handle=None
                 if self.contains(e.position()):
@@ -175,7 +178,11 @@ class DrawingTimeline(QObject):
             if change and valid:
                 if mode=='move': t.drawingMoved.emit(*change)
                 elif mode in ('left','right','extend'): t.drawingResized.emit(*change)
-            elif mode in ('click','key_click'): t.seek.emit(self.key.start)
+            elif mode in ('click','key_click'):
+                # Only a completed plain click retargets the clipboard after a media selection.
+                if mode == 'key_click':
+                    t.selection_track = 'drawing'
+                t.seek.emit(self.key.start)
             t.unsetCursor(); t.update(); t.finish_range_drag()
             if not change and mode=='handle_click':
                 self.focus_part(self.key,self.pressed_handle)

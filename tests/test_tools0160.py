@@ -32,7 +32,11 @@ def test_simple_timeline_range_draw_delete_and_undo(window,application):
     d.begin(screen_point(d,.2,.3),1); d.move(screen_point(d,.5,.3),1); d.finish()
     assert t.simple and w.workspaces.mode=='read' and [(k.start,k.end) for k in w.doc.state.drawings]==[(2,11)]
     menu=t.context_menu(QPointF(t.x_for(6),y)); actions=menu.actions(); titles=[a.text() for a in actions]
-    assert titles[:2]==['Code temporel','Images'] and actions[titles.index('Supprimer l’audio')+1].isSeparator()
+    groups={a.text():a.menu() for a in actions if a.menu()}
+    assert [a.text() for a in groups['Affichage de la timeline'].actions()][:2]==['Code temporel','Images']
+    actions=groups['Supprimer'].actions()+groups['Dessins'].actions()
+    titles=[a.text() for a in actions]
+    assert actions[titles.index('Supprimer l’audio')+1].isSeparator()
     assert actions[titles.index('Supprimer les clés')-1].isSeparator()
     actions[titles.index('Supprimer les clés')].trigger(); assert not w.doc.state.drawings and w.doc.state.length==30
     w.undo(); assert w.doc.state.drawings

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
-import json, logging, os, sys, time
+import logging, os, sys, time
+from project_io import read_object
 from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QOffscreenSurface, QPainter, QSurfaceFormat
 from PySide6.QtWidgets import QApplication, QWidget
@@ -11,7 +12,7 @@ def configured_renderer():
     override=os.environ.get('CADENCE_RENDERER')
     if override in ('software','opengl','direct3d'): return override
     try:
-        return preferred_renderer(json.loads(preference_path().read_text(encoding='utf-8')))
+        return preferred_renderer(read_object(preference_path()))
     except (OSError,ValueError,AttributeError): return default_renderer()
 
 

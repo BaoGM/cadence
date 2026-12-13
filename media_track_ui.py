@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from dataclasses import replace
 from PySide6.QtCore import QSignalBlocker
+from model import MAX_MEDIA_TRACKS
 from ui_text import tr
 
 
@@ -34,7 +35,7 @@ class MediaTrackController:
         self.refresh(); self.request_frame()
 
     def add_media_track(self, *, switch_to_editing=True):
-        if self.job: return
+        if self.job or len(self.doc.state.tracks) >= MAX_MEDIA_TRACKS: return
         if switch_to_editing and hasattr(self,'workspaces'): self.workspaces.switch('edit')
         self.edit_track_structure(self.doc.add_media_track)
 
@@ -87,7 +88,7 @@ class MediaTrackController:
         self.doc.normalize_tracks()
         self.timeline.active_media_id=self.doc.active_track_id
         self.timeline.selected_media_ids=self.doc.selected_track_ids
-        self.add_track_button.defaultAction().setEnabled(self.doc.state.second_track is None and not self.job)
+        self.add_track_button.defaultAction().setEnabled(len(self.doc.state.tracks) < MAX_MEDIA_TRACKS and not self.job)
 
     def geometry_selected(self,segment,label):
         from model import with_tracks

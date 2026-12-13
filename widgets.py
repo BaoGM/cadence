@@ -70,6 +70,17 @@ class ScrubDoubleSpinBox(ScrubMixin,QDoubleSpinBox):
 class ScrubSpinBox(ScrubMixin,QSpinBox):
     def __init__(self): super().__init__(); self.init_scrub()
 
+def accept_file_copy(event):
+    # Accepting a proposed move can tell the drag source to remove the originals.
+    paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+    if not paths or not event.possibleActions() & Qt.CopyAction:
+        event.ignore()
+        return []
+    event.setDropAction(Qt.CopyAction)
+    event.accept()
+    return paths
+
+
 class Viewer(QWidget):
     presentationChanged=Signal()
     scrub=Signal(int)
@@ -342,13 +353,12 @@ class Viewer(QWidget):
         if not self.loaded: self.openRequested.emit()
         else: self.fullscreenRequested.emit()
     def dragEnterEvent(self,e):
-        if e.mimeData().hasUrls(): e.acceptProposedAction()
+        accept_file_copy(e)
     def dropEvent(self,e):
-        urls=e.mimeData().urls()
-        paths=[u.toLocalFile() for u in urls if u.isLocalFile()]
+        paths=accept_file_copy(e)
         if paths: self.fileDropped.emit(paths)
 
-from track_rows import TrackRows
+from track_rows import TrackRows, TrackScrollBar
 
 
 class Timeline(TrackRows,QWidget):
@@ -371,6 +381,7 @@ class Timeline(TrackRows,QWidget):
     seek=Signal(int)
     selected=Signal(int,int)
     clipsPicked=Signal(object,str,int)
+    invertSelectionRequested=Signal()
     selectionDragged=Signal(int,int,int)
     simpleRequested=Signal(bool)
     moved=Signal(int,int,int,str)
@@ -396,6 +407,9 @@ class Timeline(TrackRows,QWidget):
         from timeline_index import SegmentIndex
         self.track_indices={'video':SegmentIndex(),'audio':SegmentIndex()}
         self.simple=False; self.selection_track='video'; self.drawing_track=DrawingTimeline(self)
+        self._row_padding = {}
+        self.track_scroll = TrackScrollBar(self)
+        self.track_scroll.valueChanged.connect(self.layout_media_rows)
         self.zoom=1.; self.view_start=0.; self.nav=None; self.hover_x=None; self.transport_hover_x=None; self.external_scrubbing=False
         self.units='frames'; self.gesture=None; self.move_span=None; self.drop_frame=None; self.ghost_x=None; self.animated_x=None; self.linked=True; self.leave_gap=False
         self.drag_animation=QVariantAnimation(self); self.drag_animation.setDuration(110); self.drag_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.drag_animation.valueChanged.connect(self.animate_drop)
@@ -435,7 +449,7 @@ class Timeline(TrackRows,QWidget):
             self.clip_preview.clear()
         if not state or not state.selection or self.state is None or self.state.tracks!=state.tracks:
             self.clip_anchor=None
-        self.state=state; self.setFixedHeight(42 if self.simple else self.media_height()); self.media=media; self.fps=float(fps); self.clamp_view(); self.update()
+        self.state=state; self.sync_media_rows(); self.media=media; self.fps=float(fps); self.clamp_view(); self.update()
         if notes_changed: self.marker_hover.update_comment()
     def set_units(self,units):
         self.units=units; self.update(); self.unitsChanged.emit(units)
@@ -461,12 +475,15 @@ class Timeline(TrackRows,QWidget):
         super().showEvent(event)
         host=self.window()
         if host is not self: host.installEventFilter(self)
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.position_track_scroll()
     def eventFilter(self,watched,event):
         if event.type()==QEvent.Type.Resize and watched is self.window() and self.state and not self.simple:
-            self.setFixedHeight(self.media_height())
+            self.layout_media_rows()
         return super().eventFilter(watched,event)
     def track_rect(self,track):
-        height=self.video_height(self.active_media)-6 if track=='video' else 19
+        height=self.video_height(self.active_media)-6 if track=='video' else self.audio_height-3
         return QRectF(self.track_left(),self.track_y(track),self.track_width(),height)
     def simple_track_rect(self): return QRectF(self.track_left(),self.media_top()+1,self.track_width(),17)
     def track_header_width(self): return min(163 if self.width()>1000 else 139 if self.width()>760 else 126, max(22,self.width()//3))
@@ -548,6 +565,10 @@ class Timeline(TrackRows,QWidget):
         if self.clip_trim.plan is None: self.clip_trim.hover(None)
         self.hover_x=None; self.update(); super().leaveEvent(event)
     def wheelEvent(self,e):
+        if (not self.track_scroll.isHidden() and e.position().x() < self.track_left()
+                and e.position().y() >= self.media_top()):
+            self.track_scroll.wheelEvent(e)
+            return
         if not self.state or not self.state.length: return
         before=self.raw_frame(e.position().x()); ratio=(e.position().x()-self.track_left())/self.track_width()
         self.zoom=max(1,min(max(1,self.state.length/2),self.zoom*1.3**(e.angleDelta().y()/120)))
@@ -603,6 +624,8 @@ class Timeline(TrackRows,QWidget):
         try:
             paint(self,painter)
             self.clip_trim.paint(painter)
+            if getattr(self,'reorder_line',None) is not None:
+                painter.fillRect(0,self.reorder_line,self.width(),2,QColor('#68e0cf'))
         finally:
             painter.end()
     def context_target(self,x,y,use_selection=True):
@@ -610,15 +633,27 @@ class Timeline(TrackRows,QWidget):
         if not self.state or not self.state.length: return None
         if getattr(self,'simple',False): track='video'
         elif self.track_y('video')-3<=y<self.track_y('audio')-3: track='video'
-        elif self.active_media.info.audio_expanded and self.track_y('audio')-3<=y<self.track_y('audio')+19: track='audio'
+        elif self.active_media.info.audio_expanded and self.track_y('audio')-3<=y<self.track_y('audio')+self.audio_height-3: track='audio'
         else: return None
         frame=self.frame_for(x)
-        if use_selection and self.state.selection and self.state.selection[0]<=frame<self.state.selection[1]:
-            return (*self.state.selection,track)
-        hit=clip_at(self.active_media.segments if track=='video' else self.active_media.audio,frame)
+        span=self.media_span_at(frame,track,use_selection)
+        if span: return (*span,track)
+    def media_span_at(self,frame,track,use_selection=True):
+        media=self.active_media
+        if use_selection:
+            span=self.state.selected_range_at(frame,media.info.id)
+            if span: return span
+        hit=clip_at(media.segments if track=='video' else media.audio,frame)
         if hit:
             _,start,segment=hit
-            return start,start+segment.length,track
+            end=start+segment.length
+            if use_selection and self.state.selected_clips:
+                for a,b in self.state.selection_ranges(media.info.id):
+                    if b<=frame: start=max(start,b)
+                    elif frame<a:
+                        end=min(end,a)
+                        break
+            return start,end
     def contextMenuEvent(self,event):
         menu=self.context_menu(event.pos()); menu.exec(event.globalPos()); menu.deleteLater()
     def add_timeline_mode(self,menu):
@@ -647,18 +682,25 @@ class Timeline(TrackRows,QWidget):
         if pos.y()<self.media_top() and self.state and self.state.length:
             return self.drawing_track.context_menu(pos.x())
         menu=QMenu(tr(self))
-        self.add_units(menu); menu.addSeparator(); self.add_timeline_mode(menu)
-        menu.addSeparator()
         target=self.context_target(pos.x(),pos.y())
+        options=QMenu(tr('Affichage de la timeline'),menu) if target else menu
+        self.add_units(options); options.addSeparator(); self.add_timeline_mode(options)
+        if not target: menu.addSeparator()
+        action=menu.addAction(tr('Inverser la sélection'))
+        action.setData('invert_selection')
+        action.setEnabled(bool(self.state and self.state.length))
+        action.triggered.connect(self.invertSelectionRequested.emit)
+        menu.addSeparator()
         if target is None: self.add_annotation_actions(menu,pos.x()); return menu
         a,b,track=target
         self.add_media_audio_action(menu,self.active_media)
         menu.addSeparator()
+        remove=QMenu(tr('Supprimer'),menu)
         for target_track,title in [('video','Supprimer la vidéo'),('audio','Supprimer l’audio')]:
-            action=menu.addAction(tr(title))
+            action=remove.addAction(tr(title))
             action.triggered.connect(lambda checked=False,t=target_track:self.deleteRequested.emit(a,b,t))
-        menu.addSeparator()
-        action=menu.addAction(tr('Supprimer le média')); action.triggered.connect(lambda:self.deleteMediaRequested.emit(a,b))
+        remove.addSeparator()
+        action=remove.addAction(tr('Supprimer le média')); action.triggered.connect(lambda:self.deleteMediaRequested.emit(a,b))
         frame=self.frame_for(pos.x())
         current=self.active_media
         hit=clip_at(current.audio if track=='audio' else current.segments,frame)
@@ -675,7 +717,15 @@ class Timeline(TrackRows,QWidget):
         menu.addSeparator()
         action=menu.addAction(tr('Désactiver / Activer '+('la vidéo' if track=='video' else 'l’audio'))); action.triggered.connect(lambda:self.muteRequested.emit(a,b,track))
         action=menu.addAction(tr('Scinder')); action.triggered.connect(lambda:self.splitRequested.emit(track))
-        self.add_annotation_actions(menu,pos.x()); return menu
+        menu.addSeparator()
+        self.add_marker_actions(menu,pos.x())
+        keys=menu.addMenu(tr('Dessins'))
+        self.drawing_track.add_clipboard_actions(keys,pos.x())
+        keys.setEnabled(any(a.isEnabled() and not a.isSeparator() for a in keys.actions()))
+        menu.addSeparator()
+        menu.addMenu(remove)
+        menu.addMenu(options)
+        return menu
     def add_annotation_actions(self,menu,x):
         self.add_marker_actions(menu,x)
         if menu.actions() and not menu.actions()[-1].isSeparator(): menu.addSeparator()
@@ -688,7 +738,8 @@ class Timeline(TrackRows,QWidget):
     def add_marker_actions(self,menu,x):
         available=bool(self.state and self.state.length)
         frame=min(self.frame_for(x),self.state.length-1) if available else 0; selection=self.state.selection if available else None
-        a,b=selection if selection and selection[0]<=frame<selection[1] else (frame,frame+1)
+        selected_range=self.state.selected_range_at(frame) if selection else None
+        a,b=selected_range or (frame,frame+1)
         if menu.actions() and not menu.actions()[-1].isSeparator(): menu.addSeparator()
         action=menu.addAction(tr('Ajouter un marqueur')); action.setData('add_marker'); action.setEnabled(bool(available and (selection or frame not in self.state.frame_markers))); action.triggered.connect(lambda:self.markerAdded.emit(frame))
         action=menu.addAction(tr('Supprimer les marqueurs')); action.setData('delete_markers'); action.setEnabled(available and any(a<=f<b for f in self.state.frame_markers)); action.triggered.connect(lambda:self.markersDeleted.emit(a,b))
@@ -738,6 +789,14 @@ class Timeline(TrackRows,QWidget):
                 text=escape(' · '.join(filter(None,(marker[1],self.tick_label(marker[0])))))
                 QToolTip.showText(e.globalPos(),'<span>'+text+'</span>',self)
                 return True
+        if getattr(self,'media_title_drag',None):
+            if e.type() in (QEvent.WindowDeactivate,QEvent.Hide,QEvent.UngrabMouse):
+                self.stop_track_drag()
+            elif e.type() in (QEvent.ShortcutOverride,QEvent.KeyPress) and e.key()==Qt.Key_Escape:
+                if e.type()==QEvent.KeyPress: self.stop_track_drag()
+                e.accept(); return True
+        if getattr(self,'gesture',None) in ('scrub','select') and e.type() in (QEvent.WindowDeactivate,QEvent.Hide,QEvent.UngrabMouse):
+            self.cancel_clip_drag()
         if getattr(self,'gesture',None) in ('move','copy','transfer','trim'):
             if e.type()==QEvent.Type.ShortcutOverride and e.key()==Qt.Key.Key_Escape:
                 e.accept(); return True
@@ -754,7 +813,7 @@ class Timeline(TrackRows,QWidget):
             if self.range_active: self.scrubCancelled.emit()
             self.drawing_track.cancel()
         elif getattr(self,'media_title_drag',None) is not None:
-            self.media_title_drag=None
+            self.stop_track_drag()
         elif self.nav:
             self.view_start=self.nav[1]; self.nav=None
             self._timeline_drag.finish(); self.clamp_view(); self.update()
@@ -815,12 +874,7 @@ class Timeline(TrackRows,QWidget):
             self.gesture='copy'; self.copy_origin=e.position(); self.move_span=target; self.grab_offset=e.position().x()-self.x_for(a); self.target_drop(e.position().x())
         elif e.modifiers()&Qt.KeyboardModifier.AltModifier:
             track='audio' if not self.simple and self.active_media.info.audio_expanded and e.position().y()>=self.track_y('audio')-4 else 'video'
-            if self.state.selection and self.state.selection[0]<=frame<self.state.selection[1]: span=self.state.selection
-            else:
-                at=0; span=None
-                for seg in (self.active_media.audio if track=='audio' else self.active_media.segments):
-                    if at<=frame<at+seg.length: span=(at,at+seg.length); break
-                    at+=seg.length
+            span=self.media_span_at(frame,track)
             if span is None: self.anchor=None; return
             self.gesture='move'; self.move_span=(*span,track); self.grab_offset=e.position().x()-self.x_for(span[0]); self.target_drop(e.position().x())
         else:
@@ -828,7 +882,8 @@ class Timeline(TrackRows,QWidget):
     def mouseMoveEvent(self,e):
         if self.clip_trim.plan:
             self.clip_trim.move(e); return
-        if getattr(self,'media_title_drag',None) is not None: return
+        if getattr(self,'media_title_drag',None) is not None:
+            self.move_track_drag(e); return
         if self.nav:
             self.view_start=self.nav[1]-self._timeline_drag.move(e.globalPosition()).x()*self.drag_scale; self.clamp_view(); self.update(); return
         from timeline_skin import marker_at, marker_grip_at
@@ -845,6 +900,10 @@ class Timeline(TrackRows,QWidget):
         self.hover_x=e.position().x()
         if self.anchor is None: self.update(); return
         if self.gesture in ('scrub', 'select'):
+            # Windows may deliver the first hover before the release reaches this widget.
+            if not e.buttons() & Qt.LeftButton:
+                self.cancel_clip_drag()
+                return
             raw = self._timeline_drag.scrub_frame(e.globalPosition(), self.drag_frame, 1/self.drag_scale, self.state.length-1)
         else:
             raw=max(0,min(self.state.length,self.drag_frame+self._timeline_drag.move(e.globalPosition()).x()*self.drag_scale))
@@ -912,9 +971,9 @@ class Timeline(TrackRows,QWidget):
             top=next(y for row,y,height in self.media_rows() if row.info.id==media.info.id)
             track='audio' if media.info.audio_expanded and e.position().y()>=top-3+self.video_height(media) else 'video'
             if e.position().x()<self.track_left() and modifier==Qt.NoModifier:
-                if 23<=e.position().x()<self.track_left()-30:
+                if 23<=e.position().x()<self.media_header_right()-30:
                     self.mediaAudioExpanded.emit(media.info.id,not media.info.audio_expanded)
-                self.media_title_drag=None; e.accept(); return
+                self.stop_track_drag(); e.accept(); return
         if not media.length: return
         frame=self.raw_frame(e.position().x())
         a,b=0,media.length
@@ -977,9 +1036,8 @@ class Timeline(TrackRows,QWidget):
             ranges.append(key)
             self.clip_anchor=None if modifier==Qt.ShiftModifier else (media.info.id,track,a)
         if hasattr(self,'_timeline_drag'): self._timeline_drag.finish()
-        self.media_title_drag=None; self.anchor=None; self.gesture=None; self.selection_track=track
+        self.stop_track_drag(); self.anchor=None; self.gesture=None; self.selection_track=track
         self.cross_origin=None; self.cross_target=None; self.move_span=None
         self.clipsPicked.emit(tuple(ranges),media.info.id,min(b-1,max(a,int(frame))))
         self.finish_range_drag(); self.update(); e.accept()
         return True
-

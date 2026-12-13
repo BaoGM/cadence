@@ -118,6 +118,36 @@ def test_marker_write_failure_keeps_the_completed_media(window,tmp_path,monkeypa
     assert media.read_bytes()==b'completed render' and not missing.exists()
 
 
+@pytest.mark.parametrize('format_name', ['csv', 'otio'])
+def test_selected_render_retimes_overlapping_comments_without_merging_them(application,tmp_path,monkeypatch,format_name):
+    source = State((Segment(None,0,20),), selection=(5,8),
+                   selected_clips=(('V1',5,8),('V1',12,16)),
+                   frame_markers=(1,3,7,9,15,16),
+                   marker_names=((1,'A'),(3,'B'),(7,'C'),(15,'D')),
+                   marker_notes=((1,13,'long'),(3,3,'short'),(7,7,'across the cut')),
+                   marker_styles=((1,((0,4,2),)),))
+    movie = tmp_path/'excerpt.mp4'
+    path = movie.with_suffix('.'+format_name)
+    monkeypatch.setattr(QMessageBox,'question',lambda *_:QMessageBox.Yes)
+    monkeypatch.setattr(CommentExportDialog,'destination',lambda *_:(path,movie))
+    offer_rendered_markers(None,movie,source,24,selection_only=True)
+    if format_name=='otio':
+        rows = read_otio(path,24,7)
+        clip = json.loads(path.read_bytes())['tracks']['children'][0]['children'][0]
+        assert clip['source_range']['duration']['value'] == 7
+    else:
+        kind, raw = load_csv(path)
+        rows = map_rows(kind,raw,24,7)
+    assert rows == [ReviewRow(0,5,'A','long',((0,4,2),)), ReviewRow(0,1,'B','short'),
+                    ReviewRow(2,3,'C','across the cut'), ReviewRow(6,1,'D','')]
+
+
+def test_no_marker_offer_if_only_unselected_frames_have_markers(application,tmp_path,monkeypatch):
+    source = State((Segment(None,0,20),),selection=(4,9),frame_markers=(3,9))
+    monkeypatch.setattr(QMessageBox,'question',lambda *_:pytest.fail('Unexpected marker offer'))
+    offer_rendered_markers(None,tmp_path/'excerpt.wav',source,24,selection_only=True)
+
+
 @pytest.mark.parametrize('cancel',[False,True])
 def test_failed_or_interrupted_render_does_not_offer_markers(window,tmp_path,monkeypatch,cancel):
     from media import Cancelled

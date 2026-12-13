@@ -157,7 +157,7 @@ class StudioChrome(QObject):
         self.top = frame
         row.setSpacing(8)
         frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        logo = QLabel()
+        self.logo = logo = QLabel()
         logo.setPixmap(w.windowIcon().pixmap(24, 24))
         row.addWidget(logo)
         self.brand = QLabel('Cadence')
@@ -191,19 +191,22 @@ class StudioChrome(QObject):
             b.setCheckable(True)
             b.setObjectName('studioMode')
             b.clicked.connect(lambda checked=False,m=mode:self.choose_mode(m))
+            b.setContextMenuPolicy(Qt.CustomContextMenu)
+            b.customContextMenuRequested.connect(lambda point,button=b:self.mode_menu(button,point))
+            b.setToolTip(tr(name)+' · '+tr('Clic droit pour les options des modes'))
             buttons.addWidget(b)
             self.mode_buttons[mode] = b
         group.setParent(frame)
         self.mode_group = group
         self.file_group, commands = strip('studioFiles', 32, 0)
         commands.setSpacing(4)
-        row.addWidget(self.file_group)
+        self.file_group.setParent(frame)
         self.file_menu = control('Commandes de montage', 'more')
         self.file_menu.setMenu(QMenu(self.file_menu))
         self.file_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.file_buttons = []
         add_track = QAction(tr('Piste média'), w)
-        add_track.setToolTip(tr('Ajouter une seconde piste média sous la première.'))
+        add_track.setToolTip(tr('Ajouter une piste média en bas de la timeline (5 maximum).'))
         add_track.triggered.connect(lambda:w.add_media_track(switch_to_editing=False))
         for attr, title, symbol, action in (
             ('add_track_button', 'Piste média', 'plus', add_track),
@@ -217,7 +220,8 @@ class StudioChrome(QObject):
             self.file_menu.menu().addAction(action)
             setattr(w, attr, button)
         commands.addWidget(self.file_menu)
-        row.addSpacing(4)
+        self.options_divider=divider()
+        row.addWidget(self.options_divider)
         self.options_button=control('Options…','settings',action=w.action_registry['Fichier/Options…'][0])
         row.addWidget(self.options_button)
         self.help_button = control('Guide rapide', 'help', action=w.action_registry['Aide/Guide rapide'][0])
@@ -231,6 +235,7 @@ class StudioChrome(QObject):
         self.top_slot.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed)
         top_layout=QVBoxLayout(self.top_slot)
         top_layout.setContentsMargins(0,0,0,0)
+        top_layout.setSpacing(0)
         top_layout.addWidget(frame)
         self.bar.addWidget(self.top_slot)
         w.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.bar)
@@ -246,32 +251,63 @@ class StudioChrome(QObject):
         self.menu.popup(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
 
     def center_modes(self):
-        width=self.top.width()
-        size=self.mode_group.sizeHint()
-        left=(width-size.width())//2
-        row=self.top.layout()
-        view_index=row.indexOf(self.view) if getattr(getattr(self,'headers',None),'read',False) else -1
-        if view_index>=0:
-            self.brand.setVisible(width>=840)
-            self.format.setVisible(width>=1250)
-            self.format_divider.setVisible(not self.format.isHidden())
+        if not hasattr(self,'headers') or getattr(self,'placing_header',False):
+            return
+        self.placing_header = True
+        try:
+            self.place_header()
+        finally:
+            self.placing_header = False
+
+    def place_header(self):
+        row = self.top.layout()
+        read = row.indexOf(self.view) >= 0
+        width = self.top.width()
+        self.logo.setVisible(not read or width >= 700)
+        self.brand.setVisible(width >= (930 if read else 710))
+        if read:
             self.fit_view_commands()
-            size=self.mode_group.sizeHint()
             self.view.setFixedWidth(self.viewer_row.sizeHint().width())
-            center=self.top.mapFromGlobal(self.w.mapToGlobal(self.w.rect().center())).x()
-            self.fit_file_commands(center)
-            row.activate()
-            left=max(self.language_button.geometry().right()+4,
-                     min(center-size.width()//2,self.file_group.x()-row.spacing()-size.width()))
-            available=max(0,left-self.language_button.geometry().right()-13)
-            self.media.setFixedWidth(min(300,available,self.media.fontMetrics().horizontalAdvance(self.media.value)+2))
-        height=self.mode_group.height()
-        self.mode_group.setGeometry(left,(self.top.height()-height)//2,size.width(),height)
-        if self.project.isHidden(): return
-        available=max(0,left-270)
-        wanted=self.project.fontMetrics().horizontalAdvance(self.project.value)+2
-        self.project.setFixedWidth(min(220,available,wanted))
-        self.breadcrumb.setFixedWidth(min(135,max(0,available-self.project.width()-8),self.breadcrumb.fontMetrics().horizontalAdvance(self.breadcrumb.value)+1))
+            self.format.setVisible(width >= 1100 and bool(self.format.text()))
+        field = self.media if read else self.project
+        if not field.isHidden():
+            field.setFixedWidth(0)
+        if not self.breadcrumb.isHidden():
+            self.breadcrumb.setFixedWidth(0)
+        row.activate()
+        gap = row.spacing()
+        # The mode switch stays on the window axis regardless of toolbar density.
+        mode_width = self.mode_group.sizeHint().width()
+        start = (width - mode_width) // 2
+        self.mode_group.setGeometry(start, (self.top.height()-self.mode_group.height())//2,
+                                    mode_width, self.mode_group.height())
+        right = (self.view if read else self.options_divider).x() - gap
+        self.fit_file_commands(right - start - mode_width - gap, read)
+        files = self.file_group
+        file_width = files.sizeHint().width()
+        files.setGeometry(right-file_width, (self.top.height()-files.height())//2, file_width, files.height())
+        left = (self.w.editing_overflow.geometry().right() + 1 if read else
+                self.project_icon.geometry().right() + 1 if not self.project_icon.isHidden()
+                else self.menu_button.geometry().right() + 1) + gap
+        extra = 0 if self.format.isHidden() or not read else self.format.width() + gap
+        remaining = max(0, start - left - extra - 2*gap)
+        if not field.isHidden():
+            field.setFixedWidth(min(300 if read else 220,remaining,field.fontMetrics().horizontalAdvance(field.value)+2))
+        if not self.breadcrumb.isHidden():
+            self.breadcrumb.setFixedWidth(min(135,max(0,remaining-field.width()-gap),self.breadcrumb.fontMetrics().horizontalAdvance(self.breadcrumb.value)+1))
+        row.activate()
+
+    def mode_menu(self, button, point):
+        menu = QMenu(button)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.addAction(tr('Options des modes Lecture / Édition…'), self.w.workspaces.configure)
+        menu.addSeparator()
+        for loop, name in ((True, 'Lecture en boucle'), (False, 'Lecture unique')):
+            item = menu.addAction(tr(name))
+            item.setCheckable(True)
+            item.setChecked((self.w.playback_mode == 'loop') == loop)
+            item.triggered.connect(lambda checked=False,value=loop:self.w.set_loop(value))
+        menu.popup(button.mapToGlobal(point))
 
     def choose_mode(self, mode):
         if mode != self.w.workspaces.mode:
@@ -310,6 +346,11 @@ class StudioChrome(QObject):
         sync_settings = w.action_registry['Synchronisation 3D/Réglages de synchronisation…'][0]
         self.sync_button = control('Réglages de synchronisation…', 'sync-3d', action=sync_settings)
         row.addWidget(self.sync_button)
+        self.capture_button = control('Capturer l’écran…', 'capture', action=w.action_registry['Fichier/Capturer l’écran…'][0])
+        self.capture_button.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.capture_button.customContextMenuRequested.connect(self.capture_menu)
+        self.capture_button.setToolTip(tr('Capturer l’écran…')+' · '+tr('Clic droit pour copier l’image'))
+        row.addWidget(self.capture_button)
         self.right_button = control('Panneau droit','dock-right')
         self.right_button.clicked.connect(lambda:self.toggle_side('right'))
         row.addWidget(self.right_button)
@@ -338,27 +379,57 @@ class StudioChrome(QObject):
         self.stage_layout.setContentsMargins(17, 9, 17, 9)
         self.stage_layout.addWidget(w.viewer)
         central.addWidget(self.stage, 1)
-        central.insertWidget(0, self.view)
+        # The inner main window spans the tool rail and the video, excluding the side panels.
+        self.edit_header = QWidget()
+        header_layout = QVBoxLayout(self.edit_header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.addWidget(self.view)
+        w.viewer_workspace.setMenuWidget(self.edit_header)
+
+    def capture_menu(self, point):
+        menu = QMenu(self.capture_button)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.addAction(tr('Copier l’image de l’aperçu'), self.copy_preview).setEnabled(
+            self.w.viewer.image is not None)
+        menu.addAction(self.w.action_registry['Fichier/Capturer l’écran…'][0])
+        menu.popup(self.capture_button.mapToGlobal(point))
+
+    def copy_preview(self):
+        from PySide6.QtGui import QGuiApplication, QImage, QPainter
+        viewer = self.w.viewer
+        if viewer.image is None or viewer.size().isEmpty():
+            return
+        scale = viewer.devicePixelRatioF()
+        image = QImage(viewer.size() * scale, QImage.Format_RGB32)
+        if image.isNull():
+            return
+        image.setDevicePixelRatio(scale)
+        with QPainter(image) as painter:
+            viewer.paint_scene(painter, sample=True)
+        QGuiApplication.clipboard().setImage(image)
+        self.w.notify(tr('Image de l’aperçu copiée.'))
 
     def combine_reader_header(self, read):
         row=self.top.layout()
         self.view.setSizePolicy(QSizePolicy.Preferred if read else QSizePolicy.Ignored, QSizePolicy.Fixed)
         if read:
-            for field in (self.dock_button,self.language_button,self.media):
+            for field in (self.dock_button,self.w.editing_overflow,self.media,self.format):
                 row.insertWidget(row.indexOf(self.project_icon),field)
-            row.insertWidget(row.indexOf(self.options_button),self.view)
+            row.insertWidget(row.indexOf(self.options_divider),self.view)
         else:
             self.viewer_row.insertWidget(0,self.dock_button)
-            self.viewer_row.insertWidget(self.viewer_row.indexOf(self.w.editing_overflow),self.media)
-            row.addWidget(self.language_button)
+            self.viewer_row.insertWidget(self.viewer_row.indexOf(self.view_divider)+1,self.media)
+            self.viewer_row.insertWidget(self.viewer_row.indexOf(self.media)+1,self.w.editing_overflow)
+            self.viewer_row.insertWidget(self.viewer_row.indexOf(self.format_divider),self.format)
             self.view.setMinimumWidth(0)
             self.view.setMaximumWidth(16777215)
             self.media.setMaximumWidth(16777215)
             self.media.setMinimumWidth(0)
-            self.w.viewer_workspace.content.layout().insertWidget(0,self.view)
-        for widget in (self.view,self.dock_button,self.media,self.language_button):
+            self.edit_header.layout().addWidget(self.view)
+        self.edit_header.setVisible(not read)
+        for widget in (self.view,self.dock_button,self.media,self.w.editing_overflow,self.format):
             widget.show()
-        self.language_divider.setVisible(not read)
+        self.format_divider.setVisible(not read)
         row.setSpacing(3 if read else 8)
         row.setContentsMargins(6 if read else 16,0,6 if read else 16,0)
         self.responsive()
@@ -440,7 +511,8 @@ class StudioChrome(QObject):
             button.setFixedSize(29, 29)
             items.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
             return button
-        actions = list(w.drawing.tool_actions.items())
+        order = ('cursor','brush','eraser','text','arrow','rectangle','ellipse','lasso','translate')
+        actions = [(name,w.drawing.tool_actions[name]) for name in order]
         actions += [(tool,w.action_registry['Outils/'+name][0]) for tool,name in
                     (('resize','Transformer la sélection ou le clip'),('crop','Recadrer le clip'))]
         self.rail_buttons={}
@@ -454,6 +526,9 @@ class StudioChrome(QObject):
         rule.setFixedSize(17, 1)
         items.addWidget(rule, 0, Qt.AlignmentFlag.AlignHCenter)
         items.addSpacing(1)
+        picker = add(control(w.drawing.tool_actions['picker'].text(), 'picker', action=w.drawing.tool_actions['picker']))
+        picker.setProperty('railTool', True)
+        self.rail_buttons['picker'] = picker
         swatch = add(control('Couleur du crayon'))
         layout = QHBoxLayout(swatch)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -482,7 +557,17 @@ class StudioChrome(QObject):
         w.drawing.panel.visibilityChanged.connect(self.sync_inspector_buttons)
         self.sync_inspector_buttons()
         add(control('Annuler', 'undo', action=w.undo_action))
-        tools_menu = w.drawing.tools_menu
+        tools_menu = QMenu(tools)
+        self.rail_menu = tools_menu
+        for key in ('cursor','brush','eraser','picker','lasso','translate','text'):
+            tools_menu.addAction(w.drawing.tool_actions[key])
+        tools_menu.addSeparator()
+        shapes = tools_menu.addMenu(tr('Formes'))
+        for key in ('arrow','rectangle','ellipse'):
+            shapes.addAction(w.drawing.tool_actions[key])
+        framing = tools_menu.addMenu(tr('Cadrage'))
+        for key in ('Recadrer le clip','Transformer la sélection ou le clip','Réinitialiser le cadrage du clip'):
+            framing.addAction(w.action_registry['Outils/'+key][0])
         tools.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         tools.customContextMenuRequested.connect(lambda point:tools_menu.exec(tools.mapToGlobal(point)))
         for button in self.rail_buttons.values():
@@ -495,6 +580,7 @@ class StudioChrome(QObject):
         scroll.setParent(rail)
         stack.addWidget(scroll, 1)
         w.edit_toolbar.setWidget(rail)
+        self.rail_buttons['cursor'].installEventFilter(self)
         for obj in (w.edit_toolbar, w.library, w.drawing.panel, w.viewer_workspace, self.top, self.view):
             obj.installEventFilter(self)
 
@@ -581,8 +667,7 @@ class StudioChrome(QObject):
     def build_transport(self):
         w = self.w
         w.media_info.hide()
-        w.transport_left.setContentsMargins(0, 0, 0, 0)
-        w.transport_left.setSpacing(10)
+        w.transport_left.parentWidget().hide()
         w.transport_center.setContentsMargins(0, 0, 0, 0)
         w.transport_center.setSpacing(2)
         for i in range(w.transport_center.count()):
@@ -616,16 +701,22 @@ class StudioChrome(QObject):
         self.breadcrumb.set_value(folder)
         self.breadcrumb.setVisible(bool(folder) and self.w.width()>1000 and not self.headers.read)
         self.center_modes()
-        self.track_count.setText(tr('2 pistes média') if self.w.doc.state.second_track else tr('1 piste média'))
+        count = len(self.w.doc.state.tracks)
+        self.track_count.setText(tr('1 piste média') if count == 1 else tr('{count} pistes média').format(count=count))
 
     def update_media(self, media, info):
         from time_warp import target
         self.warp_button.setEnabled(not self.w.job and target(self.w.doc) is not None)
-        self.media.set_value(media['name'] if media else tr('Aperçu'))
+        name = media['name'] if media else tr('Aperçu')
+        renamed = name != self.media.value
+        self.media.set_value(name)
         if media and media.get('has_video', True):
             rate = f'{float(self.w.doc.fps):.3f}'.rstrip('0').rstrip('.')
             info = f'{media["width"]} × {media["height"]} · {rate} {tr("i/s")}'
-        self.format.setText('' if info == '-' else info)
+        text = '' if info == '-' else info
+        if self.format.text()!=text or renamed:
+            self.format.setText(text)
+            if self.headers.read: self.center_modes()
 
     def eventFilter(self, obj, event):
         if isValid(self.w) and hasattr(self,'headers') and event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show, QEvent.Type.Hide):
@@ -634,9 +725,13 @@ class StudioChrome(QObject):
                     self.side_motion.settle()
                 self.responsive()
             elif obj is self.top:
-                if event.type()==QEvent.Resize and not self.headers.read:
-                    self.fit_file_commands()
+                # The reveal animation moves the strip vertically. Recomputing its
+                # horizontal layout on that move can reset the slide on Windows.
+                if event.type()==QEvent.Move and getattr(self.top,'entrance',None):
+                    return False
                 self.center_modes()
+            elif obj is self.rail_buttons['cursor']:
+                self.align_tool_column()
             elif obj is self.view and event.type()==QEvent.Resize:
                 self.fit_view_commands()
             elif (self.side_motion.measuring or self.side_motion.paths) and event.type() in (QEvent.Move,QEvent.Resize):
@@ -675,35 +770,46 @@ class StudioChrome(QObject):
         if self.w.height()<=440: y=0
         return (x,y,x,y)
 
-    def fit_file_commands(self, reader_center=None):
-        row = self.top.layout()
-        trailing = ((self.view, self.options_button, self.help_button) if reader_center is not None
-                    else (self.options_button, self.help_button, self.language_divider, self.language_button))
-        right_width = sum(widget.sizeHint().expandedTo(widget.minimumSize()).boundedTo(widget.maximumSize()).width() for widget in trailing)
-        right_width += row.contentsMargins().right() + row.spacing() * (len(trailing) + 1) + 4
-        center = reader_center if reader_center is not None else self.top.width() // 2
-        available = self.top.width() - center - self.mode_group.sizeHint().width() // 2 - right_width
-        if not hasattr(self, 'file_widths'):
+    def fit_file_commands(self, available, read):
+        # Re-measure after language and style changes, keeping all four actions together.
+        signature = tuple((b.text(), b.font().key()) for b in self.file_buttons)
+        if signature != getattr(self,'file_signature',None):
+            self.file_signature = signature
             self.file_widths = {}
             for style in (Qt.ToolButtonTextBesideIcon, Qt.ToolButtonIconOnly):
                 for button in self.file_buttons:
                     button.setToolButtonStyle(style)
                     button.ensurePolished()
-                spacing = self.file_group.layout().spacing()
-                self.file_widths[style] = sum(b.sizeHint().width() for b in self.file_buttons) + spacing * (len(self.file_buttons) - 1)
-        style = Qt.ToolButtonTextBesideIcon if available >= self.file_widths[Qt.ToolButtonTextBesideIcon] else Qt.ToolButtonIconOnly
+                gap=self.file_group.layout().spacing()
+                self.file_widths[style]=sum(b.sizeHint().width() for b in self.file_buttons)+gap*(len(self.file_buttons)-1)
+        style = Qt.ToolButtonTextBesideIcon if not read and available >= self.file_widths[Qt.ToolButtonTextBesideIcon] else Qt.ToolButtonIconOnly
         overflow = available < self.file_widths[Qt.ToolButtonIconOnly]
         for button in self.file_buttons:
             button.setVisible(not overflow)
             button.setToolButtonStyle(style)
         self.file_menu.setVisible(overflow)
 
+    def align_tool_column(self):
+        if self.headers.read:
+            return
+        dock = self.w.edit_toolbar
+        cursor = self.rail_buttons['cursor']
+        # The vertical scrollbar takes space from the tool column in short windows.
+        left = cursor.mapTo(dock, QPoint()).x() if cursor.isVisible() and not dock.isFloating() else 5
+        margins = self.viewer_row.contentsMargins()
+        if margins.left() != left:
+            self.viewer_row.setContentsMargins(left, 0, margins.right(), 0)
+
     def fit_view_commands(self):
         editing = not self.headers.read
+        if editing:
+            show_format = self.w.width() > 1000 and self.view.width() >= 560
+            self.format.setVisible(show_format)
+            self.format_divider.setVisible(show_format)
         compact = editing and self.view.width() < 365
-        overflow = compact and self.view.width() < 245
-        compact_reader = not editing and self.top.width() < 1000
-        key = (compact,overflow,compact_reader)
+        overflow = self.view.width() < 325 if editing else self.top.width() < 986
+        compact_reader = not editing and self.top.width() < 1240
+        key = (editing,compact,overflow,compact_reader)
         if key==getattr(self,'viewer_density',None):
             return
         self.viewer_density = key
@@ -715,10 +821,15 @@ class StudioChrome(QObject):
         self.menu_button.setToolButtonStyle(Qt.ToolButtonIconOnly if compact_reader else Qt.ToolButtonTextBesideIcon)
         for button in self.mode_buttons.values():
             button.setToolButtonStyle(Qt.ToolButtonTextOnly if compact_reader else Qt.ToolButtonTextBesideIcon)
-        for button in (self.dock_button,self.right_button,self.view_more):
+        for button in (self.right_button,self.view_more):
             button.setFixedWidth(24 if overflow or compact_reader else 30)
-        for button in (self.help_button,self.options_button,self.sync_button,self.full_button):
+        for button in (self.help_button,self.options_button,self.sync_button,self.capture_button,self.full_button):
             button.setFixedWidth(24 if compact_reader else 30)
+        if editing:
+            self.dock_button.setFixedSize(self.rail_buttons['cursor'].size())
+        else:
+            self.dock_button.setFixedSize(24 if compact_reader else 30,30)
+        self.file_menu.setFixedWidth(24 if compact_reader else 30)
         self.view_more.setVisible(overflow)
         for button in (self.compare_button,self.sync_button,self.full_button):
             button.setVisible(not overflow)
@@ -731,25 +842,29 @@ class StudioChrome(QObject):
         short = self.w.height() <= 440
         read=self.headers.read
         self.w.drawing.fit_inspector(tiny)
-        if not read:
-            self.brand.show()
-            self.format.setVisible(not small)
-            self.format_divider.setVisible(not small)
         self.view_divider.setVisible(not narrow and not read)
-        self.viewer_row.setContentsMargins(2 if narrow else 10,0,2 if narrow else 10,0)
-        self.viewer_row.setSpacing(2 if narrow else 7)
-        self.compare_button.setToolButtonStyle(Qt.ToolButtonTextOnly if narrow else Qt.ToolButtonTextBesideIcon)
+        pad = 0 if read and self.w.width() < 1250 else 2 if narrow else 10
+        self.viewer_row.setContentsMargins(pad,0,pad,0)
+        self.viewer_row.setSpacing(2 if narrow or read and self.w.width() < 1250 else 7)
+        compare_style = Qt.ToolButtonTextOnly if narrow else Qt.ToolButtonTextBesideIcon
+        if read and self.w.width() < 1250:
+            compare_style = Qt.ToolButtonIconOnly
+        self.compare_button.setToolButtonStyle(compare_style)
         self.project_icon.setVisible(not narrow and not read)
         self.project.setVisible(not narrow and not read)
         self.breadcrumb.setVisible(not small and bool(self.breadcrumb.value) and not read)
         self.track_count.setVisible(not narrow)
         self.top.setFixedHeight(36 if short else 42 if low else 53)
-        if not read:
-            self.top.layout().setSpacing(4 if narrow else 8)
-            self.top.layout().setContentsMargins(6 if narrow else 16,0,6 if narrow else 16,0)
-            self.fit_file_commands()
+        if read:
+            self.top.layout().setSpacing(2 if narrow else 3)
+            self.top.layout().setContentsMargins(4 if narrow else 6,0,4 if narrow else 6,0)
+        else:
+            margin = 6 if narrow else 10 if self.w.width() <= 1500 else 16
+            self.top.layout().setSpacing(margin // 2)
+            self.top.layout().setContentsMargins(margin,0,margin,0)
         self.view.setFixedHeight(34 if low else 42)
         self.fit_view_commands()
+        self.align_tool_column()
         self.rail_items.setContentsMargins(0, 3 if low else 9, 0, 3 if low else 5)
         self.rail_items.setSpacing(0 if low else 3)
         geometry_band = (small, narrow)

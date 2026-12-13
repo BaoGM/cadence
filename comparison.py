@@ -16,7 +16,6 @@ MODES=[('Côte à côte','horizontal'),('Dessus / dessous','vertical'),('Overlay
 class ComparisonButton(TransportButton):
     def __init__(self,symbol,callback):
         super().__init__(symbol,callback,name='comparisonControl')
-        self.setFixedHeight(34)
         self.setMinimumWidth(28)
         self.setMaximumWidth(36)
     def nextCheckState(self):

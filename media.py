@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib, json, os, subprocess, tempfile, threading, uuid, time, logging
 from cache_ram import FrameCache
 from media_inputs import local_input_args, open_local_media
+from project_io import read_object
 from collections import OrderedDict
 from progress_values import FFmpegProgress
 from fractions import Fraction
@@ -75,7 +76,7 @@ def probe(path):
         hdr = str(v.codec_context.color_trc) in ('16','18')
         fmt=v.codec_context.format
         alpha=bool(fmt and (fmt.name=='pal8' or any(c.is_alpha for c in fmt.components))) or v.metadata.get('alpha_mode')=='1'
-        return {'fps':str(fps),'width':v.width,'height':v.height,'duration':duration,'video_start':start,'has_audio':bool(container.streams.audio),'hdr':hdr,'frames':v.frames,'codec':v.codec_context.name,'container':container.format.name,'has_alpha':alpha}
+        return {'fps':str(fps),'width':v.codec_context.width,'height':v.codec_context.height,'duration':duration,'video_start':start,'has_audio':bool(container.streams.audio),'hdr':hdr,'frames':v.frames,'codec':v.codec_context.name,'container':container.format.name,'has_alpha':alpha}
 
 
 def waveform_peaks(path,points=6000,cancel=None):
@@ -96,8 +97,11 @@ def ensure_waveform(data,cancel=None):
     valid=False
     if path.exists():
         try:
-            values=np.load(path,allow_pickle=False); valid=values.ndim==1 and 0<len(values)<=6000 and np.isfinite(values).all()
-        except (OSError,ValueError): pass
+            if path.stat().st_size<=65536:
+                values=np.load(path,allow_pickle=False,mmap_mode='r')
+                valid=values.ndim==1 and values.dtype==np.float32 and 0<len(values)<=6000 and np.isfinite(values).all()
+                del values
+        except (OSError,ValueError,TypeError,EOFError,OverflowError,AttributeError): pass
     if not valid:
         values=waveform_peaks(data['audio'],cancel=cancel) if data.get('has_audio',True) else np.zeros(1,np.float32)
         tmp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
@@ -172,11 +176,16 @@ def prepare_media(path, fps=None, progress=None, cancel=None, quality='native',c
     root = cache_root()/key
     root.mkdir(parents=True,exist_ok=True)
     manifest = root/'media.json'
+    from audio_prepare import MANIFEST_BYTES, write_manifest
     cached=None
     if manifest.exists():
         try:
-            data = json.loads(manifest.read_text(encoding='utf-8'))
-            if Path(data['proxy']).is_file() and Path(data['audio']).stat().st_size == sample_at(data['frames'],fps)*4:
+            data = read_object(manifest,MANIFEST_BYTES)
+            audio=root/'audio.s16'
+            if (data.get('id')==key and data.get('path')==str(source) and data.get('fps')==str(fps)
+                    and data.get('audio')==str(audio) and type(data.get('frames')) is int and data['frames']>0
+                    and data.get('proxy') in (str(source),str(root/'preview.avi'))
+                    and Path(data['proxy']).is_file() and audio.stat().st_size==sample_at(data['frames'],fps)*4):
                 cached=data
         except (ValueError,KeyError,TypeError,OSError): pass
     if cached is not None:
@@ -199,7 +208,7 @@ def prepare_media(path, fps=None, progress=None, cancel=None, quality='native',c
         with audio.open('r+b') as out: out.truncate(sample_at(frames,fps)*4)
         data=dict(id=key,path=str(source),name=source.name,size=stat.st_size,mtime_ns=stat.st_mtime_ns,fps=str(fps),original_fps=str(fps),frames=frames,width=1280,height=720,proxy_width=1280,proxy_height=720,proxy=str(source),audio=str(audio),has_audio=True,has_video=False,preview_quality=quality)
         if cadence: data['cadence']=cadence
-        ensure_waveform(data,cancel); manifest.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
+        ensure_waveform(data,cancel); write_manifest(data)
         progress(1,'Média prêt'); logging.info('Audio preparation %.3fs: %s',time.perf_counter()-started,source)
         return data
     try: direct=None if cadence else direct_preview(source,info,fps,quality,cancel)
@@ -222,11 +231,11 @@ def prepare_media(path, fps=None, progress=None, cancel=None, quality='native',c
         with open_local_media(str(proxy)) as c:
             v = c.streams.video[0]
             frames = v.frames
-            pw,ph = v.width,v.height
+            pw,ph = v.codec_context.width,v.codec_context.height
             if not frames: frames = sum(1 for _ in c.decode(video=0))
     if not frames: raise ValueError('Aucune image décodable dans ce fichier.')
     samples = sample_at(frames,fps)
-    from audio_prepare import create_audio_file,prepare_audio,write_manifest
+    from audio_prepare import create_audio_file,prepare_audio
     create_audio_file(audio,samples*4)
     data = {'id':key,'path':str(source),'name':source.name,'size':stat.st_size,'mtime_ns':stat.st_mtime_ns,'fps':str(fps),'original_fps':info['fps'],'frames':frames,'width':info['width'],'height':info['height'],'proxy_width':pw,'proxy_height':ph,'proxy':str(proxy),'audio':str(audio),'has_audio':info['has_audio']}
     data['preview_quality']=quality
@@ -461,10 +470,19 @@ def encode_gif(inputs, filters, source_label, output, progress=None, cancel=None
 
 
 def export_video(state, media, fps, output, apply_exposure=True, progress=None, cancel=None, onion=None, retained=None,
-                 *, profile=None, first_frame=1001, drawings_only=False):
+                 *, profile=None, first_frame=1001, drawings_only=False, selection_only=False):
     from studio_export import selected_profile, output_filter, write_sequence
+    from export_selection import audio_blocks, selected_export_ranges, selected_render_state
     progress = progress or (lambda p,m:None)
     if not state.length: raise ValueError('La timeline est vide.')
+    original = state
+    ranges = ((0, state.length),)
+    if selection_only:
+        ranges = selected_export_ranges(state)
+        if not ranges:
+            raise ValueError('Sélectionnez une plage à exporter.')
+        state = selected_render_state(state, ranges)
+        media = dict(media)
     output = Path(output).resolve()
     extension = output.suffix.lower()
     studio = selected_profile(profile, extension)
@@ -486,7 +504,7 @@ def export_video(state, media, fps, output, apply_exposure=True, progress=None, 
     video_segments=tuple(s for track in state.tracks for s in track.segments)
     audio_segments=tuple(s for track in state.tracks for s in track.audible)
     sources = [] if drawings_only else list(dict.fromkeys(s.media for s in video_segments if s.media is not None and not s.muted and media[s.media].get('has_video',True)))
-    for key in dict.fromkeys(s.media for s in state.all_segments if s.media is not None):
+    for key in dict.fromkeys(s.media for s in original.all_segments if s.media is not None):
         source = Path(media[key]['path']).resolve()
         if source == output or (output.exists() and source.exists() and source.samefile(output)):
             raise ValueError('Choisissez un fichier différent du média source.')
@@ -502,18 +520,20 @@ def export_video(state, media, fps, output, apply_exposure=True, progress=None, 
             for key in dict.fromkeys(required):
                 validate_media(media[key])
         if include_audio:
-            for key in dict.fromkeys(s.media for s in audio_segments if s.media is not None and not s.muted):
+            audio_keys = dict.fromkeys(s.media for s in audio_segments if s.media is not None and not s.muted)
+            for key in audio_keys:
                 if media[key].get('audio_pending'):
                     from audio_prepare import prepare_audio
                     media[key]=prepare_audio(media[key],lambda p,m:progress(0,m),cancel)
             from composite_media import MixedPCM
-            pcm = MixedPCM(state,media,fps)
+            pcm = MixedPCM(original,media,fps,source_keys=audio_keys if selection_only else None)
             try:
+                total_samples = sample_at(state.length, fps)
                 with pcm_path.open('wb') as out:
-                    for start in range(0,pcm.samples,RATE):
+                    for start, chunk in audio_blocks(pcm, ranges, fps):
                         if cancel and cancel.is_set(): raise Cancelled()
-                        out.write(pcm.read(start,min(RATE,pcm.samples-start)))
-                        progress(.1*start/max(1,pcm.samples),'Assemblage de l’audio')
+                        out.write(chunk)
+                        progress(.1*start/max(1,total_samples),'Assemblage de l’audio')
             finally: pcm.close()
         if audio_only:
             codec = ['-c:a','pcm_s16le','-rf64','auto'] if extension=='.wav' else ['-c:a','libmp3lame','-b:a','192k']
@@ -526,11 +546,14 @@ def export_video(state, media, fps, output, apply_exposure=True, progress=None, 
                 if partial.exists(): partial.unlink()
             progress(1,'Export terminé')
             return str(output)
-        first = media[sources[0]] if sources else next(iter(media.values()),{'width':1280,'height':720})
-        width,height = first['width'],first['height']
         if state.second_track is not None or drawings_only:
             from composite_media import canvas_size
-            width,height=canvas_size(state,media)
+            width,height=canvas_size(original,media)
+        else:
+            first = next((media[s.media] for s in original.segments if s.media is not None
+                          and not s.muted and media[s.media].get('has_video',True)),
+                         next(iter(media.values()), {'width':1280,'height':720}))
+            width,height = first['width'],first['height']
         if studio and profile=='dnxhr' and (width<256 or height<120):
             raise ValueError('Le DNxHR nécessite une image d’au moins 256 × 120 pixels.')
         if not gif and not studio:
@@ -545,7 +568,7 @@ def export_video(state, media, fps, output, apply_exposure=True, progress=None, 
         for key in sources: args += ['-i',media[key]['path']]
         if include_audio:
             args += ['-f','s16le','-ar',str(RATE),'-ac','2','-i',str(pcm_path)]
-        single_track = state.second_track is None and not transparent and state.tracks[0].video_length == state.length
+        single_track = state.second_track is None and not transparent and original.tracks[0].video_length == original.length
         for idx,key in enumerate(sources if single_track else []):
             occurrences = [j for j,s in enumerate(state.segments) if s.media == key and not s.muted]
             labels = ''.join(f'[src{j}]' for j in occurrences)
@@ -562,7 +585,10 @@ def export_video(state, media, fps, output, apply_exposure=True, progress=None, 
             geometry=','+geometry_filter(seg,width,height) if seg.crop!=IDENTITY or seg.placement!=IDENTITY or seg.rotation else ''
             filters.append(f'[src{i}]trim=start_frame={seg.start}:end_frame={seg.end},setpts=PTS-STARTPTS'+geometry+f'[v{i}]')
         inputs = ''.join(f'[v{i}]' for i in range(len(state.segments)))
-        if single_track: filters.append(inputs+f'concat=n={len(state.segments)}:v=1:a=0[joined]')
+        if single_track:
+            # A one-frame slice has no second timestamp for concat to infer its duration.
+            clock = f',settb=expr=1/({fps}),setpts=N' if selection_only else ''
+            filters.append(inputs+f'concat=n={len(state.segments)}:v=1:a=0{clock}[joined]')
         effect = exposure_filter(state.exposure)+',' if apply_exposure and state.exposure else ''
         if state.flip_h: effect+='hflip,'
         if state.flip_v: effect+='vflip,'
@@ -581,14 +607,20 @@ def export_video(state, media, fps, output, apply_exposure=True, progress=None, 
             mask_format='rgba' if transparent else 'rgb24'
             filters.append(f"[{drawbase}]format={mask_format},lutrgb=r='{channel}':g='{channel}':b='{channel}'[masked]")
             drawbase='masked'
-        if state.drawings and onion and (onion[0] or onion[1]):
+        if original.drawings or state.drawings:
+            from PySide6.QtCore import Qt
+            flips=Qt.Orientation(0)
+            if state.second_track is None and state.flip_h: flips|=Qt.Orientation.Horizontal
+            if state.second_track is None and state.flip_v: flips|=Qt.Orientation.Vertical
+        if original.drawings and onion and (onion[0] or onion[1]):
             from drawing import render_layer
             from drawing_cache import DrawingRasterCache
             drawing_cache=DrawingRasterCache()
-            for frame in range(state.length):
+            source_frames = (source for start, end in ranges for source in range(start, end))
+            for frame, source_frame in enumerate(source_frames):
                 if cancel and cancel.is_set(): raise Cancelled()
-                image=render_layer(state.drawings,frame,width,height,*onion,cache=drawing_cache)
-                if state.second_track is None and (state.flip_h or state.flip_v): image=image.mirrored(state.flip_h,state.flip_v)
+                image=render_layer(original.drawings,source_frame,width,height,*onion,cache=drawing_cache)
+                if flips: image=image.flipped(flips)
                 if not image.save(str(Path(tmp)/f'onion-{frame:08d}.png')): raise ValueError('Impossible de préparer les dessins.')
                 progress(.1+.15*frame/state.length,'Préparation des pelures')
             index=sum(1 for arg in args if arg=='-i')
@@ -597,14 +629,10 @@ def export_video(state, media, fps, output, apply_exposure=True, progress=None, 
             drawbase='onionbase'
         elif state.drawings:
             from drawing import render_marks
-            from PySide6.QtCore import Qt
             for key in state.drawings:
                 if not key.marks or key.start>=state.length: continue
                 if cancel and cancel.is_set(): raise Cancelled()
                 image=render_marks(key.marks,width,height)
-                flips=Qt.Orientation(0)
-                if state.second_track is None and state.flip_h: flips|=Qt.Orientation.Horizontal
-                if state.second_track is None and state.flip_v: flips|=Qt.Orientation.Vertical
                 if flips: image=image.flipped(flips)
                 image_path=Path(tmp)/f'drawing-{key.start}.png'
                 if not image.save(str(image_path)): raise ValueError('Impossible de préparer les dessins.')

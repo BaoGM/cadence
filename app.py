@@ -3,7 +3,7 @@ from __future__ import annotations
 import time as _startup_time
 _STARTUP=_startup_time.perf_counter()
 import sys
-VERSION='2.0.32'
+VERSION='2.0.42'
 if __name__=='__main__' and getattr(sys,'frozen',False) and not any(arg.startswith('--self-test') for arg in sys.argv):
     from pathlib import Path
     if sys.argv[1:2] in (['--prepare-user-update'],['--probe-user-update']):
@@ -42,7 +42,7 @@ if __name__=='__main__' and '--register-associations' in sys.argv:
     raise SystemExit(0)
 if __name__=='__main__' and not any(arg.startswith('--self-test') for arg in sys.argv):
     from diagnostics import initialize
-    initialize(VERSION)
+    initialize(VERSION, watch_startup=True)
     import os
     if os.environ.get('CADENCE_TRIAL_READY') or os.environ.get('CADENCE_MACHINE_TRIAL')=='1':
         try:
@@ -53,7 +53,8 @@ if __name__=='__main__' and not any(arg.startswith('--self-test') for arg in sys
             logging.exception('The updated runtime could not start; restoring the previous version')
             raise SystemExit(1)
 from ui_text import tr
-import logging, sys, json
+from diagnostics import PreviewStats, trace
+import logging, sys, json, os
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
@@ -66,7 +67,7 @@ logging.info('Startup Qt imports cumulative: %.3fs',_startup_time.perf_counter()
 from model import Document, locate
 from media import prepare_batch, prepare_media, validate_media, export_video, cache_root, Cancelled, display_waveform
 from engine import Task, Decoder, Transport
-from widgets import Viewer, Timeline, ScrubDoubleSpinBox, VolumeBars, TransportButton
+from widgets import Viewer, Timeline, ScrubDoubleSpinBox, VolumeBars, TransportButton, accept_file_copy
 from preferences import load_preferences, ShortcutDialog
 from comparison import ComparisonMixin
 from draw_ui import DrawController
@@ -79,6 +80,7 @@ QMainWindow::separator:hover {background:#526971;}
 QMenuBar { background:#11161d; color:#91a1b5; padding:3px; }
 QMenuBar::item:selected,QMenu::item:selected { background:#2b3947; }
 QMenu { background:#1b2430; border:1px solid #354354; padding:5px; }
+QMenu::item:disabled { color:#728191; }
 QMenu::separator { height:1px; background:#354354; margin:6px 8px; }
 QLabel#brand {font-size:23px;font-weight:700;color:#f1f6fb;}
 QLabel#eyebrow {font-size:10px;font-weight:700;color:#73869c;letter-spacing:2px;}
@@ -147,6 +149,7 @@ QLabel#studioDetails {font-size:11px;color:#9aaabb;}
 #studioTop QToolButton#studioMenuButton {border:1px solid #333f4c;padding:3px 8px;}
 QFrame#studioFiles {background:transparent;border:0;}
 #studioFiles QToolButton,#studioView QToolButton#editingMenu {border:1px solid #394654;background:#202a34;padding:2px 6px;}
+#studioFiles QToolButton {padding:2px 3px;}
 #studioFiles QToolButton:hover,#studioView QToolButton#editingMenu:hover {background:#2a3542;border-color:#526371;}
 #studioView QToolButton#editingMenu {padding-right:18px;}
 #studioSegment QToolButton {font-size:11px;border-radius:3px;padding:1px 6px;}
@@ -202,6 +205,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.setWindowTitle('Cadence 2.0'); self.resize(1360,890); self.setMinimumSize(640,400)
         from cache_ram import FrameCache
         self.frame_cache=FrameCache()
+        self.preview_stats=PreviewStats(self)
         from export_sources import SessionVideoSources
         self.export_sources=SessionVideoSources()
         self.transport=Transport(self); self.decoder=Decoder(self,warm_codecs=True); self.decoder.ready.connect(self.frame_ready); self.decoder.failed.connect(self.frame_failed); self.decoder.start()
@@ -275,17 +279,18 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         center=QWidget(); center.setLayout(self.transport_center); self.transport_buttons=center
         right=QWidget(); info=QHBoxLayout(right); info.setContentsMargins(0,0,0,0); info.setSpacing(16); info.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.media_info=label('-','muted'); self.media_info.setContentsMargins(0,0,0,11); left_row.addWidget(self.media_info,0,Qt.AlignmentFlag.AlignVCenter); info.addWidget(self.volume,0,Qt.AlignmentFlag.AlignVCenter)
-        self.audio_progress=label('','muted'); self.audio_progress.setContentsMargins(0,0,0,11); self.audio_progress.hide()
+        self.audio_progress=label('','muted'); self.audio_progress.hide()
         left_row.addWidget(self.audio_progress,0,Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(left,0,0,Qt.AlignmentFlag.AlignVCenter); row.addWidget(center,0,1,Qt.AlignmentFlag.AlignVCenter); row.addWidget(right,0,2,Qt.AlignmentFlag.AlignVCenter)
         row.setColumnStretch(0,1); row.setColumnStretch(2,1); row.setColumnMinimumWidth(0,140); row.setColumnMinimumWidth(2,140)
-        self.transport_widget.setFixedHeight(48)
+        self.transport_widget.setFixedHeight(row.sizeHint().height())
         from compact_transport import CompactTransport
         self.compact_transport=CompactTransport(self.transport_widget,left,center,right,self)
         lower=QWidget(); lower_layout=QVBoxLayout(lower); lower_layout.setContentsMargins(0,0,0,0); lower_layout.setSpacing(8)
         self.timeline=Timeline(); self.timeline.seek.connect(self.timeline_seek); self.timeline.selected.connect(self.select); self.timeline.moved.connect(self.move_section); self.timeline.duplicated.connect(self.duplicate_section); self.timeline.deleteRequested.connect(self.delete_track_range); self.timeline.muteRequested.connect(self.mute_range); self.timeline.splitRequested.connect(self.split_cursor); self.timeline.deleteMediaRequested.connect(self.delete_media_range); self.link_tracks.toggled.connect(lambda v:setattr(self.timeline,'linked',v)); self.leave_gap.toggled.connect(lambda v:setattr(self.timeline,'leave_gap',v)); lower_layout.addWidget(self.timeline)
         self.timeline.selectionDragged.connect(self.select)
         self.timeline.clipsPicked.connect(self.pick_clips)
+        self.timeline.invertSelectionRequested.connect(self.invert_selection)
         self.timeline.cadenceRequested.connect(lambda a,b:self.change_cadence(span=(a,b)))
         self.viewer.scrubActiveChanged.connect(self.timeline.set_external_scrubbing)
         self.viewer.scrubActiveChanged.connect(lambda active:None if active else self.end_scrub())
@@ -315,13 +320,16 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.clip_tools=GeometryTools(self)
         self.init_media_tracks()
 
-    def action(self,menu,text,fn,shortcut=None):
+    def action(self,menu,text,fn,shortcut=None,*,category=None):
         from ui_text import source,language
         title='Undo' if language()=='en' and source(menu.title())=='Édition' and text=='Annuler' else tr(text)
-        a=QAction(title,self); a.setProperty('sourceText',text); a.triggered.connect(fn)
+        a=QAction(title,self); a.setProperty('sourceText',text)
+        command=(category or source(menu.title()))+'/'+text
+        a.triggered.connect(lambda checked=False: trace('Action %s checked=%s',command,checked))
+        a.triggered.connect(fn)
         if shortcut: a.setShortcut(QKeySequence(shortcut))
         from ui_text import source
-        menu.addAction(tr(a)); self.addAction(tr(a)); self.action_registry[source(menu.title())+'/'+text]=(a,shortcut or ''); return a
+        menu.addAction(tr(a)); self.addAction(tr(a)); self.action_registry[command]=(a,shortcut or ''); return a
     def build_menus(self):
         file=self.menuBar().addMenu(tr('Fichier'))
         self.action(file,'Nouveau montage',self.new_project,'Ctrl+N'); self.action(file,'Ouvrir des vidéos…',self.open_video,'Ctrl+O'); self.action(file,'Ouvrir un projet…',self.open_project,'Ctrl+Shift+O')
@@ -333,7 +341,10 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.undo_action=self.action(edit,'Annuler',self.undo,'Ctrl+Z'); self.redo_action=self.action(edit,'Rétablir',self.redo,'Ctrl+Y')
         self.action(edit,'Insérer un vide…',self.insert_gap_dialog,'Ctrl+Shift+G'); self.action(edit,'Couper les images',self.cut_selection,'Ctrl+X'); self.action(edit,'Copier les images',self.copy_selection,'Ctrl+C'); self.action(edit,'Coller les images',self.paste_selection,'Ctrl+V'); self.action(edit,'Supprimer les images',self.delete_selection,'Delete'); self.action(edit,'Tout sélectionner',self.select_all,'Ctrl+A'); self.action(edit,'Effacer la sélection / quitter le plein écran',self.escape,'Escape')
         edit.removeAction(self.action_registry['Édition/Insérer un vide…'][0])
+        self.action(edit,'Inverser la sélection',self.invert_selection,'Ctrl+Shift+I')
         playback=self.menuBar().addMenu(tr('Lecture'))
+        from menu_layout import add_playback_speed_menu
+        add_playback_speed_menu(self, playback)
         for text,fn,key in [('Lecture / pause',self.toggle_play,'Space'),('Image précédente',lambda:self.step(-1),'Left'),('Image suivante',lambda:self.step(1),'Right'),('Début',lambda:self.seek(0),'Home'),('Fin',lambda:self.seek(self.doc.state.length),'End'),('Marquer entrée',self.mark_in,'I'),('Marquer sortie',self.mark_out,'O')]: self.action(playback,text,fn,key)
         self.action(playback,'Augmenter le volume',lambda: self.volume_shortcut.adjust(1),'Up')
         self.action(playback,'Diminuer le volume',lambda: self.volume_shortcut.adjust(-1),'Down')
@@ -384,6 +395,8 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         for key,panel in self.panel_widgets().items():
             if isinstance(panel,QDockWidget) or panel is self.timecode_overlay: panel.visibilityChanged.connect(lambda visible,k=key:self.sync_panel_action(k,visible))
         helpmenu=self.menuBar().addMenu(tr('Aide')); self.action(helpmenu,'Guide rapide',self.help,'F1'); self.action(helpmenu,'Dossier des journaux',self.open_logs); self.action(helpmenu,'Rechercher des mises à jour…',self.check_updates); self.action(helpmenu,'À propos',self.about)
+        self.action(helpmenu,'Support',self.open_support)
+        file.addMenu(helpmenu)
         from sync3d import install as install_sync3d
         install_sync3d(self)
         from menu_layout import organize_menus
@@ -496,7 +509,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def compact_playback_panels(self):
         dock=self.transport_widget
         dock.setMinimumHeight(0); dock.setMaximumHeight(16777215)
-        dock.setFixedHeight(dock.sizeHint().height())
+        dock.setFixedHeight(max(dock.widget().minimumHeight(), dock.sizeHint().height()))
 
     def reset_panel_layout(self):
         self.workspaces.reset()
@@ -634,9 +647,15 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def scroll_timeline(self,value): self.timeline.view_start=value; self.timeline.clamp_view(); self.timeline.update()
     def delete_media_range(self,a,b):
         if self.job: return
-        self.pause(); self.commit_exposure(); self.doc.select(a,b)
-        if self.timeline.selection_track=='drawing': self.edit_drawing_timeline('delete',*self.doc.selected()); return
-        if self.doc.delete(): self.refresh(); self.request_frame()
+        self.pause(); self.commit_exposure()
+        selected=self.doc.state.selection_ranges(self.doc.active_track_id)
+        if (a,b) in selected:
+            changed=self.doc.delete()
+        else:
+            tracks=self.doc.fragment_track_ids(a,b)
+            self.doc.select(a,b)
+            changed=self.doc.delete(track_ids=tracks)
+        if changed: self.refresh(); self.request_frame()
 
     def refresh_library(self):
         from library_style import icon,media_details,set_preview,TITLE_ROLE,DETAIL_ROLE,SYMBOL_ROLE,MEDIA_ROLE
@@ -702,13 +721,13 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def mute_range(self,a,b,track):
         if self.job: return
         self.pause(); self.commit_exposure()
-        if self.doc.mute_range(a,b,track): self.refresh(); self.request_frame()
+        if self.doc.mute_range(a,b,track,track_ids=self.doc.fragment_track_ids(a,b)): self.refresh(); self.request_frame()
 
     def dragEnterEvent(self,event):
-        if event.mimeData().hasUrls(): event.acceptProposedAction()
+        accept_file_copy(event)
     def dropEvent(self,event):
-        paths=[url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-        if paths: self.drop_paths(paths); event.acceptProposedAction()
+        paths=accept_file_copy(event)
+        if paths: self.drop_paths(paths)
     def sync_panel_action(self,key,visible):
         if not self.video_fullscreen or key=='timecode':
             with QSignalBlocker(self.panel_actions[key]): self.panel_actions[key].setChecked(visible)
@@ -734,7 +753,8 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def move_section(self,a,b,destination,track):
         if self.job: return
         self.pause(); self.commit_exposure()
-        if self.doc.move_range(a,b,destination,'linked' if self.link_tracks.isChecked() else track,self.leave_gap.isChecked()):
+        if self.doc.move_range(a,b,destination,'linked' if self.link_tracks.isChecked() else track,self.leave_gap.isChecked(),
+                               track_ids=self.doc.fragment_track_ids(a,b)):
             self.refresh(); self.request_frame(); self.notify('Section déplacée. Ctrl+Z pour annuler.')
     def delete_track_range(self,a,b,track):
         if self.job: return
@@ -843,6 +863,11 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         from diagnostics import log_directory
         path=log_directory(); path.mkdir(parents=True,exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+    def open_support(self):
+        from support_dialog import SupportDialog
+        dialog=SupportDialog(self,VERSION)
+        dialog.exec()
+        dialog.deleteLater()
     def confirm_discard(self):
         if self.drawing.text_editor: self.drawing.text_editor.finish(True)
         self.commit_exposure()
@@ -1028,7 +1053,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         onion=(self.drawing.before.value(),self.drawing.after.value(),self.drawing.ghost.value()/100) if self.drawing.onion.isChecked() else None
         def completed(output):
             from review_panel import offer_rendered_markers
-            offer_rendered_markers(self,output,state,fps)
+            offer_rendered_markers(self,output,state,fps,selection_only=options.get('selection_only',False))
             self.export_done(output)
         self.begin_task('Export du montage',lambda p,c:export_video(state,media,fps,path,True,p,c,onion,self.export_sources,**options),completed)
     def export_done(self,path):
@@ -1085,6 +1110,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if not self.doc.state.length:
             self.token+=1; self.comparison_pending=None; self.viewer.clear(); self.display_frame=-1; return
         frame=min(self.doc.state.position,self.doc.state.length-1)
+        self.preview_stats.request()
         if self.doc.state.second_track is not None:
             from composite_media import frame_layers,canvas_size
             self.token+=1; self.display_frame=frame; self.prepare_reference_frame(frame)
@@ -1117,6 +1143,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             decoded,sample=video_sample(info,seg,idx)
             self.decoder.request(self.token,decoded,sample,ahead)
     def frame_ready(self,token,arr):
+        self.preview_stats.ready(token==self.token)
         if token==self.token and not self.comparison_a_ready(token,arr): self.viewer.set_frame(arr); self.rendered_token=token
     def frame_failed(self,token,msg):
         if token==self.token: self.pause(); self.notify('Décodage : '+msg)
@@ -1127,15 +1154,18 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if audition: self.scrub_audio.request(self.doc.state,self.doc.media,self.doc.fps,self.doc.state.position)
     def begin_scrub(self):
         st=self.doc.state
+        trace('Scrub begin frame=%d running=%s',st.position,self.transport.running)
         self._scrub_before=(st.position,st.selection,st.selected_clips,st.loop_range,self.selection_anchor)
         self._scrub_document=self.doc; self._resume_after_scrub=self.transport.running; self.pause()
     def restore_scrub(self):
         if getattr(self,'_scrub_document',None) is not self.doc: return
+        trace('Scrub cancel frame=%d',self.doc.state.position)
         position,selection,clips,loop,self.selection_anchor=self._scrub_before
         self.doc.state=replace(self.doc.state,position=position,selection=selection,selected_clips=clips,loop_range=loop)
         self.scrub_audio.stop(); self.refresh_position(); self.drawing.comments.refresh(); self.request_frame()
     def end_scrub(self):
         resume=getattr(self,'_resume_after_scrub',False); self._resume_after_scrub=False
+        trace('Scrub end frame=%d resume=%s',self.doc.state.position,resume)
         document=getattr(self,'_scrub_document',None); self._scrub_document=None
         if resume and document is self.doc and not self.job and not self.transport.running:
             self.toggle_play()
@@ -1178,6 +1208,21 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def select_all(self):
         if self.editing_text(): return
         self.select(0,self.doc.state.length)
+    def invert_selection(self):
+        if self.editing_text() or self.job or not self.doc.state.length: return
+        if self.drawing.stroke or self.drawing.text_drag or self.drawing.size_drag or self.drawing.selection.gesture: return
+        self.pause()
+        self.doc.invert_selection()
+        self.play_completed = False
+        self.selection_anchor = None
+        self.timeline.clip_anchor = None
+        if self.timeline.selection_track == 'drawing':
+            self.timeline.selection_track = 'video'
+        self.drawing.selection.clear()
+        self.timeline.setFocus()
+        self.refresh_position()
+        self.request_frame()
+        self.drawing.comments.refresh()
     def clear_selection(self,stop_scrub=True):
         self.pause(stop_scrub=stop_scrub); self.doc.state=replace(self.doc.state,selection=None,selected_clips=(),loop_range=None); self.selection_anchor=None; self.refresh_position(); self.drawing.refresh()
     def mark_in(self):
@@ -1303,10 +1348,16 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.playback_mode='loop' if enabled else 'once'
         self.transport.set_loop(enabled); self.sync_loop_button()
         if hasattr(self,'playback_prefs_timer'): self.playback_prefs_timer.start()
+    def set_playback_speed(self,speed):
+        self.transport.set_speed(speed)
+        if self.transport.running: self.timer.start(1)
     def toggle_play(self):
         self._resume_after_scrub=False
         self.scrub_audio.stop()
         if self.editing_text() or self.job: return
+        trace('Playback toggle frame=%d length=%d fps=%s mode=%s speed=%s running=%s held=%s',
+              self.doc.state.position,self.doc.state.length,self.doc.fps,self.playback_mode,
+              self.transport.speed,self.transport.running,self.transport.suspended)
         if self.transport.running:
             position,_,_=self.transport.clock(); self.doc.state=replace(self.doc.state,position=position)
             self.transport.hold(); self.timer.stop(); self.play_btn.setSymbol('play')
@@ -1332,7 +1383,9 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if not done: self.timer.start(self.transport.next_tick_ms)
         # Let the pending frame complete instead of invalidating every slow decode.
         # Seeking still replaces requests immediately; playback catches up to its audio clock.
-        if not done and self.rendered_token!=self.token: return
+        if not done and self.rendered_token!=self.token:
+            self.preview_stats.pending_ticks+=1
+            return
         if frame!=self.doc.state.position or self.display_frame!=frame:
             self.doc.state=replace(self.doc.state,position=frame)
             self.timeline.set_document(self.doc.state,self.doc.media,self.doc.fps); self.viewer.position=frame
@@ -1385,6 +1438,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             self.workspaces.capture(); self.workspaces.save()
         QApplication.instance().removeEventFilter(self.background_panel_menu)
         QApplication.instance().removeEventFilter(self.volume_shortcut)
+        self.preview_stats.flush()
         self.capture_hotkey.close(); self.pause(); self.decoder.stop(); self.reference_decoder.stop(); self.frame_cache.clear()
         self.drawing.raster_cache.clear(); self.drawing.cache=None
         if self.viewer.surface is not None: self.viewer.surface.compositor.close()
@@ -1400,7 +1454,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
 
 def main():
     from diagnostics import initialize,install_qt_logging,startup_ready
-    initialize(VERSION); install_qt_logging()
+    initialize(VERSION, watch_startup=True); install_qt_logging()
     from video_surface import configure_graphics
     configure_graphics()
     app=QApplication(sys.argv); app.setApplicationName('Cadence 2.0'); app.setOrganizationName('CadenceStudio'); app.setStyle('Fusion'); app.setStyleSheet(STYLE)
@@ -1415,8 +1469,10 @@ def main():
     QTimer.singleShot(0,lambda:confirm_update(VERSION))
     from update_ui import manager
     manager(win,VERSION).start()
-    if len(sys.argv)>1 and Path(sys.argv[1]).is_file(): QTimer.singleShot(0,lambda:win.open_path(sys.argv[1]))
-    else: QTimer.singleShot(150,win.session.offer)
+    if len(sys.argv)>1 and Path(sys.argv[1]).is_file():
+        QTimer.singleShot(0,lambda:win.open_path(sys.argv[1]))
+    else:
+        QTimer.singleShot(150,win.session.offer)
     code=app.exec(); sys.exit(code)
 
 if __name__=='__main__':
@@ -1436,4 +1492,4 @@ if __name__=='__main__':
             Path(sys.argv[2]).mkdir(parents=True,exist_ok=True)
             (Path(sys.argv[2])/'failure.txt').write_text(traceback.format_exc(),encoding='utf-8')
             sys.exit(1)
-    else: main()
+    else: sys.exit(main())

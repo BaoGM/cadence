@@ -5,11 +5,10 @@ import json
 from pathlib import Path
 import re
 import tempfile
-import urllib.request
 
 from build_inputs import SOURCE, sha256
 from fetch_ffmpeg import EXECUTABLE_SHA256, provision
-from fetch_release_inputs import extract
+from fetch_release_inputs import download, extract
 from windows_runtime import prepare_tls
 
 
@@ -36,15 +35,7 @@ def get_archive(pins, key, directory, temporary):
     if directory is None:
         path = temporary / name
         url = BASE + pins['tag'] + '/' + name
-        with urllib.request.urlopen(url, timeout=120) as src, path.open('xb') as dst:
-            if not src.geturl().startswith('https://'):
-                raise ValueError('Expected an HTTPS download')
-            remaining = entry['bytes']
-            while block := src.read(1024 * 1024):
-                remaining -= len(block)
-                if remaining < 0:
-                    raise ValueError('Windows dependency exceeds expected size')
-                dst.write(block)
+        download(url, path, entry['bytes'])
     else:
         path = directory / name
     if path.stat().st_size != entry['bytes'] or sha256(path) != entry['sha256']:

@@ -41,6 +41,7 @@ class TransportButton(QPushButton):
         if not self.isEnabled() or self.symbol == 'once':
             color = QColor('#8a99a9')
         p.translate(self.width()/2, self.height()/2)
+        p.scale(0.94, 0.94)
         p.setPen(QPen(color, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         self.draw_symbol(p, color)
         p.end()

@@ -8,7 +8,8 @@ from drawing import DrawingKey,Mark
 from preferences import ShortcutDialog,load_preferences
 from test_drawing import application,window
 
-def action(menu,data): return next(a for a in menu.actions() if a.data()==data)
+def action(menu,data):
+    return next(a for item in menu.actions() for a in (item.menu().actions() if item.menu() else [item]) if a.data()==data)
 
 def test_panel_menu_timeline_commands(window,application):
     w=window;t=w.timeline
@@ -42,7 +43,8 @@ def test_all_tracks_units_and_lane_heights(window,application):
         menu=t.drawing_track.context_menu(t.x_for(5)) if track=='drawing' else t.context_menu(QPoint(round(t.x_for(5)),t.track_y(track)+9))
         action(menu,'units_time').trigger();assert t.units=='time'
         action(menu,'units_frames').trigger();assert t.units=='frames'
-        assert menu.actions()[2].isSeparator();menu.deleteLater()
+        units=action(menu,'units_time').parent()
+        assert units.actions()[2].isSeparator();menu.deleteLater()
 
 def test_shortcut_categories_live_edit(window,application):
     w=window;d=ShortcutDialog(w.action_registry,w.preferences,w);d.shortcutsChanged.connect(w.apply_preferences);d.show()

@@ -37,16 +37,14 @@ def test_windows_dependency_rejects_tampered_archives(tmp_path, content):
 
 
 def test_windows_download_uses_only_the_pinned_release(tmp_path, monkeypatch):
-    import io
     pins = fetch_windows_inputs.read_pins()
     pins['runtime'].update(bytes=5, sha256=digest(b'right'))
     url = fetch_windows_inputs.BASE + pins['tag'] + '/Cadence-Windows-runtime.zip'
-    def download(target, timeout):
+    def download(target, path, limit):
         assert target == url
-        response = io.BytesIO(b'right')
-        response.geturl = lambda: target
-        return response
-    monkeypatch.setattr(fetch_windows_inputs.urllib.request, 'urlopen', download)
+        assert limit == 5
+        path.write_bytes(b'right')
+    monkeypatch.setattr(fetch_windows_inputs, 'download', download)
     file = fetch_windows_inputs.get_archive(pins, 'runtime', None, tmp_path)
     assert file.read_bytes() == b'right'
 
@@ -129,3 +127,77 @@ def test_release_rejects_stale_or_modified_build(verified_build, change):
         (directory / 'smoke-fr/result.json').write_text('{}')
     with pytest.raises(ValueError):
         release.validate_build(directory, payload)
+
+
+def test_ci_exports_six_files_and_never_uses_globs(tmp_path):
+    suffixes = ('Setup.exe', 'Windows.zip', 'sources.zip', 'third-party-sources.zip',
+                'sha256.json', 'provenance.json')
+    names = ['Cadence-1.2.3-' + suffix for suffix in suffixes]
+    for name in names + ['other.zip', 'other.exe', 'unrelated-provenance.json']:
+        (tmp_path / name).write_bytes(b'data')
+    assert release.ci_paths(tmp_path, '1.2.3').splitlines() == ['dist/unsigned/' + n for n in names]
+    (tmp_path / names[1]).write_bytes(b'')
+    with pytest.raises(ValueError, match='artifact'):
+        release.ci_paths(tmp_path, '1.2.3')
+
+
+@pytest.mark.parametrize('bad', ['1.0', '1.0.2\n', '1.0.*', '../1.2.3', '1.2.3/extra', None])
+def test_ci_rejects_bad_versions(bad):
+    with pytest.raises(ValueError, match='version'):
+        release.checked_version(bad)
+
+
+def test_dependency_download_policy(tmp_path, monkeypatch):
+    from io import BytesIO
+    from types import SimpleNamespace
+    url = 'https://github.com/BaoGM/cadence/releases/download/test/fixture.zip'
+    def open_checked(target, timeout):
+        assert target == url and timeout > 0
+        return BytesIO(b'ok')
+    request = fetch_release_inputs.urllib.request
+    monkeypatch.setattr(request, 'build_opener', lambda handler: SimpleNamespace(open=open_checked))
+    fetch_release_inputs.download(url, tmp_path / 'good', 2)
+    assert (tmp_path / 'good').read_bytes() == b'ok'
+    with pytest.raises(ValueError, match='size limit'):
+        fetch_release_inputs.download(url, tmp_path / 'excess', 1)
+    for invalid in (url + '?q=1', url + '#data', url.replace('https:', 'http:'),
+                    url.replace('/test/', '/../'), url.replace('github.com', 'user@github.com')):
+        with pytest.raises(ValueError, match='public GitHub'):
+            fetch_release_inputs.download(invalid, tmp_path / 'bad', 2)
+    redirects = fetch_release_inputs.ReleaseRedirect()
+    for target in ('http://github.com/file', 'https://example.invalid/', 'https://user@github.com/'):
+        with pytest.raises(ValueError, match='redirect'):
+            redirects.redirect_request(request.Request(url), None, 302, '', {}, target)
+    target = 'https://release-assets.githubusercontent.com/asset?temporary=1'
+    assert redirects.redirect_request(request.Request(url), None, 302, '', {}, target).full_url == target
+
+
+@pytest.mark.parametrize('name', ['.', 'dir//file', 'dir/./file'])
+def test_noncanonical_sources_rejected(tmp_path, monkeypatch, name):
+    (tmp_path / 'packaging').mkdir()
+    (tmp_path / 'packaging/source-files.txt').write_text(name, encoding='utf-8')
+    monkeypatch.setattr(build_inputs, 'SOURCE', tmp_path)
+    with pytest.raises(ValueError, match='Unsafe'):
+        build_inputs.source_files()
+
+
+def test_source_manifest_exhaustive_for_checkout(tmp_path, monkeypatch):
+    (tmp_path / 'packaging').mkdir()
+    (tmp_path / '.git').mkdir()
+    (tmp_path / 'module.py').write_bytes(b'pass')
+    (tmp_path / 'packaging/source-files.txt').write_text('module.py', encoding='utf-8')
+    monkeypatch.setattr(build_inputs, 'SOURCE', tmp_path)
+    monkeypatch.setattr(build_inputs.subprocess, 'check_output', lambda *args, **kw: b'module.py\x00other.py\x00')
+    with pytest.raises(ValueError, match='Git index'):
+        build_inputs.source_files()
+
+
+def test_build_failure_keeps_diagnostics_in_local_log(tmp_path):
+    import os
+    from build_windows import run
+    command = [sys.executable, '-c', 'print("synthetic-local-detail"); raise SystemExit(2)']
+    log = tmp_path / 'failed.log'
+    with pytest.raises(RuntimeError, match='failed.log') as caught:
+        run(command, log, os.environ.copy())
+    assert 'synthetic-local-detail' in log.read_text()
+    assert 'synthetic-local-detail' not in str(caught.value)

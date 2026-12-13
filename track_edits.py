@@ -11,6 +11,9 @@ def selected_tracks(operation):
         from model import pad_to, with_tracks, track_state
         tracks=document.state.tracks
         targets=document.editable_tracks()
+        track_ids=kwargs.pop('track_ids',None)
+        if track_ids is not None:
+            targets=[t for t in targets if t.info.id in track_ids]
         clip_operation=bool(document.state.selected_clips and document.state.selection and operation.__name__ in ('copy','cut','delete'))
         if clip_operation:
             targets=[t for t in targets if document.state.selection_ranges(t.info.id)]

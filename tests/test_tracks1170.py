@@ -93,7 +93,7 @@ def test_track_order_removal_and_undo_preserve_identity():
     assert doc.remove_media_track(second)
     assert len(doc.state.tracks)==1 and doc.state.track_info.id==first
     assert doc.undo() and len(doc.state.tracks)==2
-    assert not doc.add_media_track()
+    assert [t.info.id for t in doc.state.tracks]==[second,first]
 
 
 def test_effects_follow_selected_track():

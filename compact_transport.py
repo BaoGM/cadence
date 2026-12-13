@@ -53,15 +53,15 @@ class CompactTransport(QObject):
         center_width = min(center.width(),usable)
         content_width = max(self.center.minimumSizeHint().width(),center_width)
         clipped = content_width>usable
-        row = center.height() if self.compact else 39 if self.window.height()<=620 else 48
-        height = row + (34 if self.compact else 0) + (5 if clipped else 0)
+        stack_status = left.width() > 0 and left.width() + right.width() > usable
+        side_height = left.height() + right.height() if stack_status else max(left.height(), right.height())
+        row = center.height() if self.compact else max(center.height(), side_height)
+        height = row + (side_height + 1 if self.compact else 0) + (5 if clipped else 0)
         if strip.minimumHeight()!=height:
             strip.setFixedHeight(height)
             dock=strip.parentWidget()
             if dock and dock.inherits('QDockWidget'):
-                dock.setMinimumHeight(0)
-                dock.setMaximumHeight(16777215)
-                dock.setFixedHeight(dock.sizeHint().height())
+                self.window.compact_playback_panels()
         target=strip.mapFromGlobal(self.window.mapToGlobal(QPoint(self.window.width()//2,0))).x()
         if self.window.transport_widget.isFloating(): target=width//2
         lo=padding if self.compact else padding+left.width()
@@ -70,9 +70,11 @@ class CompactTransport(QObject):
         self.center.resize(content_width,row)
         self.controls.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded if clipped else Qt.ScrollBarAlwaysOff)
         self.controls.setGeometry(x,0,center_width,row+(5 if clipped else 0))
-        bottom=height-32 if self.compact else (height-32)//2
-        self.left.setGeometry(padding,bottom,min(left.width(),usable),32)
-        self.right.setGeometry(max(padding,width-padding-right.width()),bottom,min(right.width(),usable),32)
+        side_top = height - side_height if self.compact else (height - side_height) // 2
+        left_top = side_top if stack_status else side_top + (side_height - left.height()) // 2
+        right_top = height - right.height() if stack_status else side_top + (side_height - right.height()) // 2
+        self.left.setGeometry(padding,left_top,min(left.width(),usable),left.height())
+        self.right.setGeometry(max(padding,width-padding-right.width()),right_top,min(right.width(),usable),right.height())
         self.controls.show()
 
     def eventFilter(self, obj, event):

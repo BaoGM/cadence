@@ -1,4 +1,4 @@
-Cadence 2.0.32 - Quick guide
+Cadence 2.0.42 - Quick guide
 
 The key examples use the original QWERTY profile. The list at the end shows the active shortcuts for your layout, including your custom bindings.
 
@@ -7,20 +7,32 @@ Open, save and export
 
 File > Open media appends video, WAV or MP3 files in sequence. You can also drop files into the window or double-click the empty welcome screen. An audio-only file has a black picture. The first file sets the timeline frame rate.
 
+In the file picker, open a folder and click the star next to its path. It appears in the left sidebar. Click the gold star again to remove only the shortcut.
+
 Ctrl+S saves the edit, drawings and comparison references to a .cadence project. Keep the media files in their original locations. Save as creates another project. Ctrl+N starts an empty edit.
 
-Ctrl+E opens the export dialog. MP4 and MOV H.264 are suitable for review. For editorial, choose MOV ProRes 422 HQ, ProRes 4444 with alpha, or DNxHR HQ. These profiles preserve the timeline frame rate and mix with 48 kHz stereo PCM. WAV and MP3 export audio only. GIFs are silent and can recover a deleted source from its open file or cached preview.
+Ctrl+E opens the export dialog. If you have selected one or more timeline ranges, Cadence defaults to exporting the selection. Separate ranges are joined in timeline order. Choose “Entire timeline” to export the full edit. The frame count and duration update as you switch.
+
+MP4 and MOV H.264 are suitable for review. For editorial, choose MOV ProRes 422 HQ, ProRes 4444 with alpha, or DNxHR HQ. These profiles preserve the timeline frame rate and mix with 48 kHz stereo PCM. WAV and MP3 export audio only. GIFs are silent and can recover a deleted source from its open file or cached preview.
 
 PNG, RLE Targa and OpenEXR sequences create a folder of numbered images, for example shot-png/shot.1001.png. Choose the starting frame number. “Drawings only” preserves transparency and drawing holds in sequences and ProRes 4444. PNG, Targa and ProRes 4444 use straight alpha. ZIP16 half-float OpenEXR converts the Cadence sRGB review render to premultiplied linear RGB, with the precision of the original review render. “Include drawings in export” adds drawings and active onion skins to the edit.
 
 ----------------------------------------
 Playback, viewing and panels
 
+Playback > Playback speed offers 0.25 ×, 0.5 ×, 1 ×, 1.5 ×, 2 × and 4 ×. Right-click Play / pause to open the same menu. You can change speed during playback. Voices and music keep their original pitch at every speed. The project and exports keep their original frame rate.
+
+Edit > Invert selection (Ctrl+Shift+I) selects the previously unselected frames and clears the others on the targeted tracks. If you select the middle of a clip, the frames before and after it form two separate ranges. You can also right-click the media area of the timeline to find this command.
+
 Space plays or pauses. Left and Right step one frame in either direction. Comma and Period jump between drawing keys and markers. K switches those two shortcuts between keys and frames. The Previous keyframe and Next keyframe buttons always visit drawing keys and markers. The loop button remembers your playback choice. Up and Down, or Ctrl + wheel, change the volume in 5% steps. In a list or menu, the arrow keys navigate.
 
 Scrub by dragging on the timeline, on empty space in its header or the playback controls, or on the video with the Pointer tool. Hold Shift on the video for finer scrubbing. Shift-drag on the timeline selects a range and displays its duration. Release the mouse before Shift to keep the range. I and O set its bounds. Escape clears the selection.
 
 In both Playback and Editing modes, the header lets you add a track, open media, save and export. In Playback mode, hover over the top of the video or the Windows title bar to reveal it. Hover over the strip just above the ruler to reveal the lower controls. Both areas also respond to hover while another window is active and Cadence is visible. To keep both bars visible, select “Always show the bars in Playback mode” under Options > Interface. Editing mode initially shows every panel. View > Playback / editing mode settings customizes each workspace. F10 opens the main menu when the key is available.
+
+Right-click Playback or Edit for workspace settings and loop or single playback. Reset either column independently before confirming. In Edit mode, the Editing and A/B bar sits between the side panels, above the tools and video. Click the camera to record the screen or right-click to copy the visible preview with drawings, without controls or timecode.
+
+On a clip, Delete offers video, audio or the entire clip. Drawings groups keyframe actions. Right-click a panel background and use Annotations at the current position or Layout to move or reset panels.
 
 Drag dividers to resize panels. View > Edit panel layout allows moving or detaching them. Reset panel layout restores the current mode. File > Options > Preferences > Restore interface resets both modes.
 
@@ -33,9 +45,11 @@ Library, media and references
 
 Library stores free playlists and watched folders. New… creates an empty playlist, creates one from files or watches a folder. Click a folder to list its immediate videos. Double-click to open those videos in sequence, or to expand or collapse its subfolders when it has no immediate videos.
 
-Click a video to select it, Ctrl-click to add or remove one and Shift-click to select a range. Double-click to play the chosen video. With several videos selected, double-click one of them to append them to the active track in list order and play them. Delete removes selected files or folders from the library and keeps their originals on disk. Refresh the parent folder to show removed subfolders again. Opening a playlist replaces the timeline and stores the previous edit in Temporary, including tracks, drawings, markers and undo history. Save temporary edits you want to keep after closing Cadence.
+Click a video to select it, Ctrl-click to add or remove one and Shift-click to select a range. Double-click to play the chosen video. With several videos selected, double-click one of them to append them to the active track in list order and play them. Opening a playlist replaces the timeline and stores the previous edit in Temporary, including tracks, drawings, markers and undo history. Save temporary edits you want to keep after closing Cadence.
 
-Add videos or drop them onto a free playlist to keep their paths. A watched folder copies external videos and adds a suffix for duplicate filenames. Drag to reorder. Right-click to rename any list, including a subfolder, while preserving its folder name on disk. Remove from playlist keeps the file. Refresh scans the folder again. Move to Recycle Bin asks for confirmation. Replace file path locates a moved video for that list.
+In the Library, press Delete or right-click to remove a folder or file. The original files and all folder contents stay on disk. Removing a video from a playlist keeps it in other playlists and projects. To show files or subfolders you removed from a watched folder, select their parent folder and click Refresh. To watch a root folder again, choose New… then Watch a folder…
+
+Add videos or drop them onto a free playlist to keep their paths. A watched folder copies external videos and adds a suffix for duplicate filenames. Drag to reorder. Right-click to rename any list, including a subfolder, while preserving its folder name on disk. Replace file path locates a moved video for that list.
 
 From File Explorer, drop videos onto Playback to append them to the active track, Media to keep them as sources, or References to use them for comparison. In Library, drop them on the desired list or folder.
 
@@ -44,7 +58,9 @@ In Media, right-click to append sources to a track. Drop them onto the track to 
 ----------------------------------------
 Edit the timeline
 
-Each media track holds video and audio. Add a second track with “+ Media track”. Drag track titles to reorder them. The upper track appears in front of the lower one and both contribute to the audio mix. Click a title to select a track. Ctrl-click its title or lane to add or remove that track. At least one track stays selected. Edits apply to the selected tracks.
+Each media track holds video and audio. Use “+ Media track” to add up to five tracks in total. The detailed timeline shows two tracks at a time. Once you have three or more tracks, scroll over the titles on the left or drag the vertical scrollbar. The wheel over the clips controls zoom. In the simplified timeline, click the title to cycle through tracks.
+
+In detailed view, drag a title or Alt-drag a title or empty area to move the whole track. The tracks move to preview the new order. Release to confirm. Hold at the edge of the tracks to scroll. Esc cancels. Upper tracks appear in front of lower tracks. All unmuted tracks contribute to the audio mix. Click a title to select a track. Ctrl-click a title or lane to add or remove that track from the selection. At least one track stays selected. Scrolling keeps the selection intact. Projects with three to five tracks require Cadence 2.0.34 or a compatible version to reopen.
 
 Double-click a track title to expand or collapse its audio. Double-click a clip to select its duration. Shift + double-click selects the whole track. Ctrl + double-click adds or removes one clip. Ctrl + Shift + double-click extends the selection from the last chosen clip through the target, inclusive. With no prior selection, it starts at the playhead. Playback and editing respect discontinuous selections.
 
@@ -54,13 +70,17 @@ When audio and video are unlinked, the longer stream continues on its own. Proje
 
 Right-click a clip and select “Reverse playback” to play its frames backwards in the same timeline slot. Its linked audio follows. Select the command again to restore forward playback.
 
-In the expanded timeline header, Time Warp opens the curve for the selected clip or the clip under the playhead on the active track. The horizontal axis shows timeline frames and the vertical axis shows source frames. Double-click to add a point, then drag it. A falling slope reverses motion and a horizontal segment holds a pose. The interpolation menu applies to the interval under the cursor. A/B displays the original beside the result. Apply keeps the clip duration and audio timing. Ctrl+Z undoes the change. Projects containing a curve require Cadence 2.0.17 or a compatible version.
+In the expanded timeline header, Time Warp opens the curve for the selected clip or the clip under the playhead on the active track. The horizontal axis shows timeline frames and the vertical axis shows source frames. A falling slope reverses motion and a horizontal segment holds a pose. A/B displays the original beside the result. Drag either image or an empty area of the graph to scrub the video.
+
+Drag the curve to add and move a point in one gesture. You can also double-click in the graph. Hold Shift and drag a rectangle to select several points. Shift + click adds a point to the selection or removes it. Drag a selected point to move the group. The endpoints stay fixed in time. Reset restores normal speed. Ctrl+Z undoes the last change. Apply keeps the clip duration and audio timing.
+
+The interpolation menu applies to the interval under the cursor. Try “Detailed motion (CPU)” for fine lines and pans. Rendering may take longer. While dragging, ≈ indicates a temporary preview. Release to see the rendered result. Projects containing a curve require Cadence 2.0.17 or a compatible version. Detailed motion requires version 2.0.42 or later.
 
 RIFE uses Vulkan. To choose a local installation of RIFE or NVIDIA NvOFFRUC, select the engine and click “…”. For NVIDIA, choose NVEncC64.exe in a folder containing the NvOFFRUC libraries for your GPU. The project saves the curve. Cadence can rebuild the frame cache from the source media using the same engine.
 
 Hold Alt throughout a drag to move a clip or range. Add Shift to copy. In detailed view, drop on the destination track. In simplified view, drop on the track title at the left to move between tracks. Moving between tracks closes the gap on the source track. Escape cancels the drag. On the same track, “Leave a gap” preserves the original space. Dropping into a gap fills the gap before shifting later clips.
 
-On the timeline, Ctrl+C copies and Ctrl+X cuts the selection, including clips selected across separate ranges. With no selection, either command takes the current frame. Ctrl+V pastes the latest copy at the playhead. Delete removes the range. “Copy/paste audio” and “Audio / video linked” control audio editing. Drawings and markers follow video edits. In a two-track project, they follow edits applied to both tracks together.
+On the timeline, Ctrl+C copies and Ctrl+X cuts the selection, including clips selected across separate ranges. With no selection, either command takes the current frame. Ctrl+V pastes the latest copy at the playhead. Delete removes the range. “Copy/paste audio” and “Audio / video linked” control audio editing. Drawings and markers follow video edits applied to all tracks together.
 
 Right-click during a drag or drawing stroke to cancel the gesture. Otherwise, right-click a clip to split, duplicate or disable it, remove its video or audio, or remove the entire clip. “Delete video” shifts the following video clips left to close the gap. When audio and video are linked, the clip’s matching audio is removed with it. Right-click a track title to mute the entire track, including in exports, or to reorder or remove it. Ctrl+Z undoes the edit.
 
@@ -84,7 +104,7 @@ S adds or removes a marker at the current frame. With a timeline selection, S or
 ----------------------------------------
 Compare A and B
 
-A is the edit. Choose References > Add B references to load one or more videos. You can also right-click a track title to use that track as B and the other as A in the preview. The export keeps the complete edit and audio mix.
+A is the edit. Choose References > Add B references to load one or more videos. You can also right-click a track title to use that track as B and the other as A in the preview. The export preserves the track composition and audio mix across the exported ranges.
 
 A/B turns comparison off or restores the last mode used. If no B source is loaded, enabling comparison opens the References tab. Ctrl+9 opens this tab at any time. Choose the B source, offset and display mode in the same place. Overlay has an opacity control and Difference has a gain control. In the playback controls, the mode button cycles through the six views and then turns comparison off. Shift+X cycles through the modes and Alt+X swaps A and B.
 

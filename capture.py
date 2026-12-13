@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Windows screen capture with explicit start, global stop and automatic import."""
 from ui_text import tr
-import ctypes, os, subprocess, tempfile, time, uuid, json, threading,math,re,logging
+import ctypes, os, subprocess, tempfile, time, uuid, threading,math,re,logging
+from project_io import read_object
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
@@ -138,13 +139,16 @@ class CaptureDialog(QDialog):
             self.screens.addItem(f'{name} · {s.geometry().width()} × {s.geometry().height()}',s)
         self.screens.setCurrentIndex(screens.index(parent.screen()) if parent.screen() in screens else 0)
         root.addWidget(self.screens); self.screens.currentIndexChanged.connect(self.reset_region)
-        self.zone=QPushButton(tr('Tracer une zone…')); self.zone.clicked.connect(self.pick); root.addWidget(self.zone)
-        self.full=QPushButton(tr('Utiliser tout l’écran')); self.full.clicked.connect(self.reset_region); root.addWidget(self.full)
+        self.zone=QPushButton(tr('Tracer une zone…')); self.zone.clicked.connect(self.pick)
+        self.full=QPushButton(tr('Utiliser tout l’écran')); self.full.clicked.connect(self.reset_region)
+        scope=QHBoxLayout(); scope.addWidget(self.full); scope.addWidget(self.zone); root.addLayout(scope)
         for button,symbol in ((self.full,'fit'),(self.zone,'crop')):
             button.setCheckable(True); button.setIcon(icon(symbol))
         row=QHBoxLayout(); row.addWidget(QLabel(tr('Images/sec'))); self.fps=QComboBox()
         for n in (12,24,25,30,60): self.fps.addItem(tr(str(n)),n)
-        self.fps.setCurrentText('30'); row.addWidget(self.fps); row.addStretch()
+        self.fps.setCurrentText('30'); row.addWidget(self.fps,1)
+        row.addWidget(QLabel(tr('Format')))
+        self.format=QComboBox(); self.format.addItems(['MP4','GIF']); row.addWidget(self.format,1)
         root.addLayout(row)
         row=QHBoxLayout(); row.addWidget(QLabel(tr('Inclure :')))
         self.include_cadence=QCheckBox(tr('Cadence')); self.include_cadence.setToolTip(tr('Décoché : réduire Cadence pendant la capture.'))
@@ -153,7 +157,6 @@ class CaptureDialog(QDialog):
         self.include_clicks=QCheckBox(tr('Clic'))
         for control in (self.include_cadence,self.include_keyboard,self.include_cursor,self.include_clicks): row.addWidget(control)
         row.addStretch(); root.addLayout(row)
-        self.format=QComboBox(); self.format.addItems(tr(['MP4','GIF'])); root.addWidget(self.format)
         row=QHBoxLayout(); row.addWidget(QLabel(tr('Capturer le son :')))
         self.system_audio=QCheckBox(tr('Son de l’ordinateur')); self.microphone=QCheckBox(tr('Microphone'))
         row.addWidget(self.system_audio); row.addWidget(self.microphone); row.addStretch(); root.addLayout(row)
@@ -162,10 +165,13 @@ class CaptureDialog(QDialog):
         row=QHBoxLayout(); self.folder=QLineEdit(); self.folder.setPlaceholderText(tr('Par défaut : dossier temporaire Windows / Cadence'))
         self.browse=QPushButton(tr('Parcourir…')); self.browse.clicked.connect(self.choose_folder)
         row.addWidget(self.folder); row.addWidget(self.browse); root.addLayout(row)
-        root.addWidget(QLabel(tr('Démarrer / arrêter la capture : Ctrl+Shift+F8')))
+        self.folder.setAccessibleName(tr('Dossier des captures'))
         self.status=QLabel(tr('Écran complet')); self.status.setWordWrap(True); root.addWidget(self.status); self.load_settings()
-        self.start=QPushButton(tr('Capturer la vidéo…')); self.start.clicked.connect(self.begin); root.addWidget(self.start)
-        self.cancel=QPushButton(tr('Fermer')); self.cancel.clicked.connect(self.reject); root.addWidget(self.cancel)
+        self.start=QPushButton(tr('Capturer la vidéo…')); self.start.clicked.connect(self.begin)
+        self.start.setToolTip(tr('Démarrer / arrêter la capture : Ctrl+Shift+F8'))
+        self.cancel=QPushButton(tr('Fermer')); self.cancel.clicked.connect(self.reject)
+        actions=QHBoxLayout(); actions.addStretch(); actions.addWidget(self.cancel); actions.addWidget(self.start)
+        root.addLayout(actions)
         self.tray=QSystemTrayIcon(parent.windowIcon(),self); menu=QMenu()
         menu.addAction(tr('Arrêter la capture et ouvrir dans Cadence'),self.stop); self.tray.setContextMenu(menu); self.tray_menu=menu
         self.tray.setToolTip(tr('Cadence · capture en cours · Ctrl+Maj+F8 pour arrêter'))
@@ -188,7 +194,7 @@ class CaptureDialog(QDialog):
         if folder: self.folder.setText(folder)
     def load_settings(self):
         try:
-            data=json.loads(self.settings_path().read_text(encoding='utf-8'))
+            data=read_object(self.settings_path())
             self.format.setCurrentText(data.get('format','MP4')); self.fps.setCurrentText(str(data.get('fps',30)))
             self.include_cursor.setChecked(bool(data.get('cursor',True))); self.folder.setText(str(data.get('folder','')) if data.get('custom',True) else '')
             self.system_audio.setChecked(data.get('system_audio') is True); self.microphone.setChecked(data.get('microphone') is True)

@@ -15,15 +15,20 @@ def sha256(path):
 def source_files():
     listing = SOURCE / 'packaging/source-files.txt'
     names = listing.read_text(encoding='utf-8').splitlines()
-    if len(names) != len(set(names)):
-        raise ValueError('Duplicate source entries')
+    if not names or len(names) != len(set(names)):
+        raise ValueError('Empty or duplicate source entries')
     for name in names:
         path = SOURCE / name
-        if not name or Path(name).anchor or '..' in Path(name).parts or ':' in name or '\\' in name:
+        if (not name or name == '.' or Path(name).as_posix() != name or Path(name).anchor
+                or '..' in Path(name).parts or ':' in name or '\\' in name):
             raise ValueError('Unsafe source entry')
         parents = [path, *path.parents[:len(Path(name).parts) - 1]]
         if any(p.is_symlink() or p.is_junction() for p in parents) or not path.is_file():
             raise ValueError(f'Missing or linked source: {name}')
+    if (SOURCE / '.git').exists():
+        tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=SOURCE)
+        if set(tracked.decode('utf-8').split('\0')[:-1]) != set(names):
+            raise ValueError('Source manifest differs from Git index')
     return {name: sha256(SOURCE / name) for name in sorted(names)}
 
 
@@ -39,7 +44,10 @@ def source_identity():
 
 
 def verify_tree(root, expected):
-    root = Path(root).resolve()
+    root = Path(root)
+    if root.is_symlink() or root.is_junction() or not root.is_dir():
+        raise ValueError('Missing or linked dependency root')
+    root = root.resolve()
     actual = {}
     for path in root.rglob('*'):
         if path.is_symlink() or path.is_junction():

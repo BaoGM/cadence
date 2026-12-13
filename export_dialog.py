@@ -3,7 +3,9 @@ from pathlib import Path
 import tempfile
 
 from PySide6.QtCore import QStandardPaths
-from PySide6.QtWidgets import QCheckBox,QFileDialog,QHBoxLayout,QLabel,QLineEdit,QSpinBox,QWidget
+from PySide6.QtWidgets import QCheckBox,QComboBox,QFileDialog,QHBoxLayout,QLabel,QLineEdit,QSpinBox,QWidget
+from export_selection import selected_export_ranges
+from studio_chrome import frame_clock
 from studio_export import PROFILES, sequence_folder
 from library_style import ElideLabel
 from ui_text import tr
@@ -55,7 +57,9 @@ class ExportDialog(QFileDialog):
         self.setFileMode(QFileDialog.FileMode.AnyFile)
         self.formats = {tr(label): extension for extension, label in FORMATS.items()}
         self.profiles = {tr(fmt.label): key for key, fmt in PROFILES.items()}
-        self.length = doc.state.length
+        self.full_length = doc.state.length
+        self.fps = doc.fps
+        self.selection_length = sum(end - start for start, end in selected_export_ranges(doc.state))
         self.formats.update({label: PROFILES[key].extension for label, key in self.profiles.items()})
         self.setNameFilters(list(self.formats))
         self.selectNameFilter(tr(FORMATS[destination.suffix]))
@@ -76,13 +80,38 @@ class ExportDialog(QFileDialog):
         row.addWidget(self.drawings_only)
         row.addStretch()
         layout = self.layout()
+        self.scope = None
+        if self.selection_length:
+            scope_row = layout.rowCount()
+            label = QLabel(tr('Plage à exporter'))
+            self.scope = QComboBox()
+            self.scope.setObjectName('exportScope')
+            self.scope.addItem(tr('Sélection'), True)
+            self.scope.addItem(tr('Montage entier'), False)
+            label.setBuddy(self.scope)
+            self.duration_label = QLabel()
+            choices = QHBoxLayout()
+            choices.addWidget(self.scope)
+            choices.addWidget(self.duration_label)
+            choices.addStretch()
+            layout.addWidget(label, scope_row, 0)
+            layout.addLayout(choices, scope_row, 1, 1, layout.columnCount() - 1)
+            self.scope.currentIndexChanged.connect(self.update_scope)
         layout.addWidget(self.studio_controls,layout.rowCount(),0,1,layout.columnCount())
         layout.addWidget(self.sequence_label,layout.rowCount(),0,1,layout.columnCount())
         editor = self.findChild(QLineEdit,'fileNameEdit')
         editor.textChanged.connect(self.update_sequence_label)
         self.first_frame.valueChanged.connect(self.update_sequence_label)
+        self.update_scope()
         self.update_controls()
         self.filterSelected.connect(self.change_format)
+
+    def update_scope(self):
+        self.length = self.selection_length if self.scope and self.scope.currentData() else self.full_length
+        if self.scope:
+            unit = tr('image' if self.length == 1 else 'images')
+            self.duration_label.setText(f'{self.length} {unit} · {frame_clock(self.length, self.fps)}')
+            self.update_sequence_label()
 
     def update_sequence_label(self,*_):
         fmt = PROFILES.get(self.profiles.get(self.selectedNameFilter()))
@@ -108,10 +137,12 @@ class ExportDialog(QFileDialog):
         self.update_sequence_label()
 
     def render_options(self):
+        options = {'selection_only': True} if self.scope and self.scope.currentData() else {}
         profile = self.profiles.get(self.selectedNameFilter())
-        if not profile: return {}
-        return dict(profile=profile,first_frame=self.first_frame.value(),
-                    drawings_only=PROFILES[profile].alpha and self.drawings_only.isChecked())
+        if profile:
+            options.update(profile=profile, first_frame=self.first_frame.value(),
+                           drawings_only=PROFILES[profile].alpha and self.drawings_only.isChecked())
+        return options
 
     def change_format(self, label):
         extension = self.formats[label]

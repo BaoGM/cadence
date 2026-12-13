@@ -11,16 +11,19 @@ from pathlib import Path
 from track_edits import selected_tracks
 from drawing import DrawingKey, load_keys, slice_keys, remove_key_range, relocate_keys, resize_key
 from timeline_annotations import Annotations
+from diagnostics import trace
 
 RATE = 48000
 CHANNELS = 2
 SAMPLE_BYTES = 4
+MAX_MEDIA_TRACKS = 5
 
 def project_fields(items):
     # Older project readers reject unknown Segment fields even when they are false.
-    return {key:value for key,value in items if key not in ('reversed','warp','retained_sources') or value}
+    return {key:value for key,value in items if key not in ('reversed','warp','retained_sources','extra_tracks') or value}
 
 def project_version(state,media,review,*,all_media=False):
+    if state.extra_tracks: return 24
     segments=state.all_segments
     if any(s.warp for s in segments): return 23
     if state.independent_ends: return 22
@@ -136,6 +139,11 @@ class State:
     gamma_enabled: bool = True
     bypassed_exposures: tuple[tuple[str, float], ...] = ()
     retained_sources: tuple[str, ...] = ()
+    extra_tracks: tuple[MediaTrack, ...] = ()
+
+    def __post_init__(self):
+        if self.extra_tracks and (self.second_track is None or len(self.extra_tracks) > MAX_MEDIA_TRACKS - 2):
+            raise ValueError('Nombre de pistes média invalide.')
 
     @property
     def visible_gamma(self):
@@ -159,15 +167,18 @@ class State:
                 merged.append((a,b))
         return tuple(merged)
 
+    def selected_range_at(self, frame, track_id=None):
+        return next(((a,b) for a,b in self.selection_ranges(track_id) if a<=frame<b), None)
+
     @property
     def audio(self): return self.segments if self.audio_segments is None else self.audio_segments
     @cached_property
     def length(self): return max(track.length for track in self.tracks)
 
-    @property
+    @cached_property
     def tracks(self):
         first=MediaTrack(self.track_info,self.segments,self.audio_segments,self.exposure,self.flip_h,self.flip_v)
-        return (first,self.second_track) if self.second_track is not None else (first,)
+        return (first,self.second_track,*self.extra_tracks) if self.second_track is not None else (first,)
 
     @property
     def all_segments(self): return tuple(seg for track in self.tracks for seg in track.segments+track.audio)
@@ -185,7 +196,8 @@ def with_tracks(state,tracks):
     first=tracks[0]
     return replace(state,segments=first.segments,audio_segments=first.audio_segments,
                    exposure=first.exposure,flip_h=first.flip_h,flip_v=first.flip_v,
-                   track_info=first.info,second_track=tracks[1] if len(tracks)>1 else None)
+                   track_info=first.info,second_track=tracks[1] if len(tracks)>1 else None,
+                   extra_tracks=tuple(tracks[2:]))
 
 
 def track_state(state,track):
@@ -193,12 +205,19 @@ def track_state(state,track):
 
 
 def slice_segments(segments, start, end):
+    if end <= start:
+        return ()
     result, at = [], 0
     for seg in segments:
-        left, right = max(start, at), min(end, at + seg.length)
-        if right > left:
-            result.append(seg.sliced(left-at,right-at))
-        at += seg.length
+        if at >= end:
+            break
+        stop = at + seg.length
+        if stop > start and stop > at:
+            if start <= at and stop <= end:
+                result.append(seg)
+            else:
+                result.append(seg.sliced(max(start, at) - at, min(end, stop) - at))
+        at = stop
     return tuple(result)
 
 
@@ -228,10 +247,12 @@ def compact(segments):
 
 def clip_at(segments, frame):
     at = 0
-    for index,seg in enumerate(segments):
-        if at <= frame < at + seg.length:
-            return index,at,seg
-        at += seg.length
+    for index, seg in enumerate(segments):
+        stop = at + seg.length
+        if at <= frame < stop:
+            return index, at, seg
+        at = stop
+    return None
 
 def locate(segments, index):
     hit=clip_at(segments,index)
@@ -415,6 +436,16 @@ class Document:
         self.normalize_tracks()
         return tuple(t for t in self.state.tracks if t.info.id in self.selected_track_ids)
 
+    def fragment_track_ids(self, start, end):
+        tracks = self.editable_tracks()
+        if not self.state.selected_clips:
+            return self.selected_track_ids
+        span = self.state.selected_range_at(start, self.active_track_id)
+        if not span or end > span[1]:
+            return (self.active_track_id,)
+        return tuple(track.info.id for track in tracks
+                     if any(a <= start and end <= b for a,b in self.state.selection_ranges(track.info.id)))
+
     def select_track(self,identity,extend=False):
         if identity not in {t.info.id for t in self.state.tracks}: return
         chosen=set(self.selected_track_ids) if extend else set()
@@ -440,10 +471,13 @@ class Document:
         self.track_clipboards = {}
 
     def add_media_track(self):
-        if self.state.second_track is not None: return False
+        tracks=self.state.tracks
+        if len(tracks)>=MAX_MEDIA_TRACKS: return False
         identity=uuid.uuid4().hex
-        name=next(name for name in ('Piste 1','Piste 2') if name not in {t.info.name for t in self.state.tracks})
-        changed=self.commit('Ajouter une piste média',replace(self.state,second_track=MediaTrack(TrackInfo(identity,name))))
+        names={t.info.name for t in tracks}
+        name=next(f'Piste {i}' for i in range(1,MAX_MEDIA_TRACKS+1) if f'Piste {i}' not in names)
+        added=MediaTrack(TrackInfo(identity,name))
+        changed=self.commit('Ajouter une piste média',with_tracks(self.state,(*tracks,added)))
         self.select_track(identity)
         return changed
 
@@ -451,9 +485,7 @@ class Document:
         tracks=tuple(t for t in self.state.tracks if t.info.id!=identity)
         if len(tracks)==len(self.state.tracks): return False
         if not tracks: tracks=(MediaTrack(TrackInfo()),)
-        changed=self.commit('Supprimer la piste média',with_tracks(self.state,tracks))
-        self.normalize_tracks()
-        return changed
+        return self.commit('Supprimer la piste média',with_tracks(self.state,tracks))
 
     def reorder_media_track(self,identity,direction):
         tracks=list(self.state.tracks)
@@ -513,9 +545,12 @@ class Document:
             a,b=new.selection; new=replace(new,selection=(a,new.length) if a<new.length else None)
         if new.loop_range and new.loop_range[1]>new.length: new=replace(new,loop_range=None)
         if new == self.state: return False
+        trace('Edit frame=%d->%d selection=%s markers=%d drawings=%d undo_depth=%d',
+              self.state.position,new.position,new.selection,len(new.frame_markers),len(new.drawings),len(self.undo_stack)+1)
         self.undo_stack.append((label, self.state, new))
         self.redo_stack.clear()
         self.state = new
+        self.normalize_tracks()
         return True
 
     def undo(self):
@@ -523,6 +558,7 @@ class Document:
         item = self.undo_stack.pop()
         self.redo_stack.append(item)
         self.state = item[1]
+        self.normalize_tracks()
         return True
 
     def redo(self):
@@ -530,12 +566,31 @@ class Document:
         item = self.redo_stack.pop()
         self.undo_stack.append(item)
         self.state = item[2]
+        self.normalize_tracks()
         return True
 
     def select(self, start, end):
         n = self.state.length
         start, end = max(0, min(start, n)), max(0, min(end, n))
         self.state = replace(self.state, selection=(min(start,end),max(start,end)) if start != end else None,selected_clips=())
+
+    def invert_selection(self):
+        state = self.state
+        spans = []
+        for track in self.editable_tracks():
+            identity = track.info.id
+            cursor = 0
+            for start, end in state.selection_ranges(identity):
+                if cursor < start:
+                    spans.append((identity, cursor, start))
+                cursor = end
+            if cursor < state.length:
+                spans.append((identity, cursor, state.length))
+        spans.sort(key=lambda span: span[1])
+        first = spans[0][1:] if spans else None
+        updated = replace(state, selection=first, selected_clips=tuple(spans), loop_range=None)
+        # Overlapping selections on different tracks share one playback interval.
+        self.state = replace(updated, selection=updated.selection_ranges()[0]) if first else updated
 
     def selected(self):
         if self.state.selection: return self.state.selection
@@ -762,7 +817,7 @@ class Document:
         return self.commit('Mute '+track,replace(self.state,**fields))
 
     def delete_track_range(self,start,end,track,linked=True):
-        if track == 'audio': return self.delete_audio_range(start, end)
+        if track == 'audio': return self.delete_audio_range(start, end, track_ids=self.fragment_track_ids(start,end))
         target = self.active_track
         if track != 'video' or not 0 <= start < end <= self.state.length: return False
         picture = slice_segments(target.segments, start, end)
@@ -945,7 +1000,7 @@ class Document:
 
     @classmethod
     def from_data(cls, data, project_path=None, *, legacy_session=False):
-        if data.get('format') != 'cadence-studio' or data.get('version') not in range(1,24):
+        if data.get('format') != 'cadence-studio' or data.get('version') not in range(1,25):
             raise ValueError('Ce fichier n’est pas un projet Cadence compatible.')
         doc = cls(Fraction(data['fps']))
         identity=data.get('drawing_transfer_id')
@@ -965,9 +1020,11 @@ class Document:
         retained = st.get('retained_sources', ())
         if not isinstance(retained, (list, tuple)) or any(not isinstance(key, str) or key not in doc.media for key in retained):
             raise ValueError('Liste de médias invalide.')
-        segs = tuple(Segment(**s) for s in st['segments'])
-        audio=tuple(Segment(**s) for s in st['audio_segments']) if st.get('audio_segments') is not None else None
-        if data['version'] < 22 and audio is not None and sum(s.length for s in audio)!=sum(s.length for s in segs): raise ValueError('Durées audio et vidéo incohérentes.')
+        extra=st.get('extra_tracks',())
+        if (not isinstance(extra,(list,tuple)) or len(extra)>MAX_MEDIA_TRACKS-2 or
+                (extra and (data['version']<24 or st.get('second_track') is None))):
+            raise ValueError('Nombre de pistes média invalide.')
+
         def info(value,default):
             if value is None: return default
             if not isinstance(value,dict) or set(value)-{'id','name','audio_expanded','audio_enabled'}: raise ValueError('Piste média invalide.')
@@ -976,21 +1033,29 @@ class Document:
                 raise ValueError('Piste média invalide.')
             if result.name in ('Média 1','Média 2'): result=replace(result,name=result.name.replace('Média','Piste'))
             return result
-        first_info=info(st.get('track_info'),TrackInfo())
-        second=None
-        if st.get('second_track') is not None:
-            value=st['second_track']
-            if not isinstance(value,dict) or set(value)-{'info','segments','audio_segments','exposure','flip_h','flip_v'}: raise ValueError('Seconde piste média invalide.')
-            second=MediaTrack(info(value.get('info'),TrackInfo('media-2','Piste 2')),
+
+        # Early formats stored the first track directly on State.
+        values=(st,st['second_track'],*extra) if st.get('second_track') is not None else (st,)
+        tracks=[]
+        for index,value in enumerate(values,1):
+            if (not isinstance(value,dict) or not isinstance(value.get('segments'),(tuple,list)) or
+                    (index>1 and set(value)-{'info','segments','audio_segments','exposure','flip_h','flip_v'})):
+                raise ValueError('Piste média invalide.')
+            metadata=info(value.get('track_info' if index==1 else 'info'),TrackInfo(f'media-{index}',f'Piste {index}'))
+            if any(t.info.id==metadata.id for t in tracks):
+                raise ValueError('Piste média invalide.')
+            track=MediaTrack(metadata,
                 tuple(Segment(**s) for s in value['segments']),
                 tuple(Segment(**s) for s in value['audio_segments']) if value.get('audio_segments') is not None else None,
                 float(value.get('exposure',0)),bool(value.get('flip_h',False)),bool(value.get('flip_v',False)))
-            if (second.info.id==first_info.id or not -10<=second.exposure<=10 or
-                    (data['version'] < 22 and second.audio_length!=second.video_length)):
-                raise ValueError('Seconde piste média invalide.')
+            if not -10<=track.exposure<=10: raise ValueError('Exposition invalide.')
+            if data['version']<22 and track.audio_length!=track.video_length:
+                raise ValueError('Durées audio et vidéo incohérentes.')
+            tracks.append(track)
+        state=with_tracks(State(),tracks)
         # 2.0.17 wrote valid curves with an older version only in automatic session snapshots.
         supports_warp = data['version'] >= 23 or (legacy_session and 11 <= data['version'] <= 22)
-        for seg in segs+(audio or ())+((second.segments+second.audio) if second else ()):
+        for seg in state.all_segments:
             if seg.media is None:
                 if not 0<=seg.start<seg.end: raise ValueError('Vide invalide.')
                 continue
@@ -998,16 +1063,16 @@ class Document:
                 raise ValueError('Plage de média invalide dans le projet.')
             if seg.warp and (not supports_warp or any(max(x,y) >= doc.media[seg.media]['frames'] for x,y,_ in seg.warp)):
                 raise ValueError('Courbe temporelle invalide.')
-        length = max(sum(s.length for s in segs),sum(s.length for s in (audio or ())),second.length if second else 0)
+        length = state.length
         sel = st.get('selection')
         if sel and not 0 <= sel[0] < sel[1] <= length: sel = None
         loop = st.get('loop_range')
         if loop and not 0 <= loop[0] < loop[1] <= length: loop = None
-        ev = float(st.get('exposure',0))
-        if not -10 <= ev <= 10: raise ValueError('Exposition invalide.')
         markers=st.get('frame_markers',[])
         if not isinstance(markers,(list,tuple)) or any(type(f) is not int or not 0<=f<length for f in markers): raise ValueError('Marqueurs invalides.')
-        doc.state = State(segs,ev,max(0,min(int(st.get('position',0)),length)),tuple(sel) if sel else None,tuple(loop) if loop else None,bool(st.get("flip_h",False)),bool(st.get("flip_v",False)),audio,load_keys(st.get('drawings',[])),tuple(sorted(set(markers))),first_info,second)
+        doc.state = replace(state, position=max(0,min(int(st.get('position',0)),length)),
+                            selection=tuple(sel) if sel else None, loop_range=tuple(loop) if loop else None,
+                            drawings=load_keys(st.get('drawings',[])), frame_markers=tuple(sorted(set(markers))))
         names=st.get('marker_names',())
         frames=set(markers)
         if not isinstance(names,(tuple,list)) or any(not isinstance(item,(tuple,list)) or len(item)!=2 or type(item[0]) is not int or item[0] not in frames or not isinstance(item[1],str) or not item[1].strip() for item in names):

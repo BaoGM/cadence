@@ -157,4 +157,3 @@ def verify_package(path, digest):
 
 def installed_copy(executable):
     return (Path(executable).resolve().parent / 'uninstall' / 'unins000.exe').is_file()
-

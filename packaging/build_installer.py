@@ -81,7 +81,7 @@ def build(version, payload, output, compiler=None, test_build=False):
         result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
     if result.returncode:
-        raise RuntimeError(f'Échec Inno Setup ({result.returncode}). Journal : {log}\n' + log.read_text(encoding='utf-8', errors='replace')[-3000:])
+        raise RuntimeError(f'Échec Inno Setup ({result.returncode}). Journal : {log}')
     installer = output / f'Cadence-{version}-Setup.exe'
     digest = sha256(installer)
     metadata = {'version': version, 'installer': str(installer), 'sha256': digest,

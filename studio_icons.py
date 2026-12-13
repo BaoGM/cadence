@@ -7,6 +7,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 
 PATHS = {
+    'favorite': 'M12 2.8L14.9 8.7L21.5 9.7L16.7 14.3L17.9 20.9L12 17.8L6.1 20.9L7.3 14.3L2.5 9.7L9.1 8.7Z',
     'time-warp': 'M3.5 18.5L8 12.5H13.5L20.5 4.5 M6.5 11H9.5V14H6.5Z M12 11H15V14H12Z',
     'exposure': 'M3.5 8V16 M20.5 8V16 M4 12H20',
     'doc': 'M5 3.5H14L19 8.5V20.5H5Z M14 3.5V9H19',
@@ -81,7 +82,9 @@ PATHS = {
 
 @lru_cache(maxsize=512)
 def renderer(name, color):
-    fill = color if name in ('play', 'pause') else 'none'
+    fill = color if name in ('play', 'pause', 'favorited') else 'none'
+    if name == 'favorited':
+        name = 'favorite'
     data = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{PATHS[name]}" '
             f'fill="{fill}" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>')
     return QSvgRenderer(QByteArray(data.encode('ascii')))

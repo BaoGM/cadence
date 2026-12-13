@@ -123,9 +123,19 @@ class RenderedTimeline:
     fps: Fraction
 
 
-def offer_rendered_markers(window,media_path,state,fps):
+def offer_rendered_markers(window,media_path,state,fps,*,selection_only=False):
     if not state.frame_markers:
         return
+    from timeline_annotations import Annotations, markers_in_export
+    markers = Annotations.from_state(state).markers
+    length = state.length
+    if selection_only:
+        from export_selection import selected_export_ranges
+        ranges = selected_export_ranges(state)
+        markers = markers_in_export(markers, ranges)
+        if not markers:
+            return
+        length = sum(end-start for start,end in ranges)
     answer=QMessageBox.question(window,tr('Marqueurs'),tr('Enregistrer aussi les marqueurs ?'),
                                 QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
     if answer!=QMessageBox.Yes:
@@ -139,12 +149,10 @@ def offer_rendered_markers(window,media_path,state,fps):
             if path.exists() and path.samefile(media_path):
                 raise ValueError(tr('Choisissez un fichier différent du média exporté.'))
             if path.suffix.lower()=='.otio':
-                if media_path.suffix.lower() in ('.png','.tga','.exr'):
-                    write_otio(path,rendered,movie,image_sequence=True)
-                else:
-                    write_otio(path,rendered,movie)
+                write_otio(path,rendered,movie,image_sequence=media_path.suffix.lower() in ('.png','.tga','.exr'),
+                           markers=markers,frame_count=length)
             else:
-                write_csv(path,rendered)
+                write_csv(path,rendered,markers=markers)
         except (OSError,ValueError,csv.Error) as error:
             window.error(tr('Le média a été exporté. L’enregistrement des marqueurs a échoué.')+'\n'+str(error))
 

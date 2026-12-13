@@ -89,9 +89,9 @@ def tr(text):
 
 def initialize_language():
     from preferences import preference_path
+    from project_io import read_object
     try:
-        saved=json.loads(preference_path().read_text(encoding='utf-8'))
-        wanted=saved.get('language','fr') if isinstance(saved,dict) else 'fr'
+        wanted=read_object(preference_path()).get('language','fr')
     except (OSError,ValueError,TypeError): wanted='fr'
     set_language(os.environ.get('CADENCE_LANGUAGE',wanted))
 
@@ -102,7 +102,13 @@ def set_language(wanted):
     from PySide6.QtWidgets import QApplication
     app=QApplication.instance(); app.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs,True)
     QLocale.setDefault(QLocale('fr_FR' if _language=='fr' else 'en_GB'))
-    if _qt_translator:
-        app.removeTranslator(_qt_translator); _qt_translator.deleteLater()
-    _qt_translator=QTranslator(app)
-    if _language=='fr' and _qt_translator.load(str(_root/'qtbase_fr.qm')): app.installTranslator(_qt_translator)
+    # Keep the Qt translator alive across switches, including pending LanguageChange events.
+    if _qt_translator is None:
+        _qt_translator = QTranslator(app)
+        _qt_translator.load(str(_root / 'qtbase_fr.qm'))
+        _qt_translator.active = False
+    if _language == 'fr' and not _qt_translator.active and not _qt_translator.isEmpty():
+        _qt_translator.active = app.installTranslator(_qt_translator)
+    elif _language != 'fr' and _qt_translator.active:
+        app.removeTranslator(_qt_translator)
+        _qt_translator.active = False

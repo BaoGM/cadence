@@ -5,6 +5,13 @@ from pathlib import Path
 from fractions import Fraction
 from dataclasses import replace
 
+def context_actions(menu):
+    for action in menu.actions():
+        if action.menu():
+            yield from context_actions(action.menu())
+        else:
+            yield action
+
 def loaded_runtime():
     import ssl,sys
     from PySide6.QtCore import qVersion
@@ -68,7 +75,16 @@ def run(directory):
         last=doc.state.length-1
         assert timeline.frame_for(timeline.x_for(last))==last and timeline.frame_for(timeline.track_right())==last
         assert not win.copy_audio.isChecked()
-        win.select(24,48); win.cut_selection()
+        win.select(24,48)
+        invert = win.action_registry['Édition/Inverser la sélection'][0]
+        invert.trigger()
+        assert doc.state.selection_ranges() == ((0,24), (48,doc.state.length))
+        invert.trigger()
+        assert doc.state.selection_ranges() == ((24,48),)
+        for label, speed in (('0,25 ×',.25), ('0,5 ×',.5), ('1,5 ×',1.5), ('2 ×',2), ('4 ×',4), ('1 ×',1)):
+            win.action_registry['Lecture/'+label][0].trigger()
+            assert win.transport.speed == speed
+        win.cut_selection()
         assert doc.state.length==168
         win.undo(); assert doc.state.length==192
         win.redo(); assert doc.state.length==168
@@ -220,7 +236,7 @@ def run(directory):
         win.workspaces.switch('read'); app.processEvents(); assert win.timeline.simple
         win.select(48,72); app.processEvents()
         menu=win.timeline.context_menu(QPointF(win.timeline.x_for(60),35))
-        assert tr('Supprimer les clés') in [a.text() for a in menu.actions()]; menu.deleteLater()
+        assert tr('Supprimer les clés') in [a.text() for a in context_actions(menu)]; menu.deleteLater()
         win.studio.headers.show_reader()
         assert win.studio.compare_button.isVisible() and not win.compare_controls.isHidden() and not win.compare_cycle_btn.isChecked()
         reference_panel=(win.library.isVisible(),win.library_tabs.currentIndex())
@@ -232,7 +248,7 @@ def run(directory):
         center=win.transport_buttons.mapTo(win,win.transport_buttons.rect().center()).x()
         assert abs(center-win.rect().center().x())<=2
         assert win.volume.mapTo(strip,QPoint(win.volume.width(),0)).x()>=strip.width()-16
-        assert strip.height()==48 and abs(win.transport_widget.height()-strip.height())<=2
+        assert strip.height()==win.volume.height()==32 and 0<=win.transport_widget.height()-strip.height()<=2
         win.set_panel('timecode',True); app.processEvents()
         assert not win.timecode_overlay.rect().isEmpty() and win.timecode_overlay.rect().height()==22
         assert win.timeline.x_for(0)==win.timeline.track_left()
@@ -276,7 +292,7 @@ def run(directory):
             if menu is None: return
             try:
                 menu.grab().save(str(output/'menu-panneaux.png'))
-                action=next(a for a in menu.actions() if a.data()=='library')
+                action=next(a for a in context_actions(menu) if a.data()=='library')
                 context_checked.append(action.isEnabled()); action.trigger()
             finally: menu.close()
         QTimer.singleShot(30,choose_panel)
@@ -290,7 +306,7 @@ def run(directory):
         from media import run_ffmpeg,PreviewReader
         t=win.timeline; win.workspaces.set_timeline_simple(True); app.processEvents()
         mode=win.workspaces.mode; panels={k:p.isHidden() for k,p in win.workspaces.panels.items()}
-        menu=t.context_menu(QPointF(t.x_for(10),35)); action=next(a for a in menu.actions() if a.data()=='timeline_simple')
+        menu=t.context_menu(QPointF(t.x_for(10),35)); action=next(a for a in context_actions(menu) if a.data()=='timeline_simple')
         action.trigger(); assert not t.simple and win.workspaces.mode==mode
         assert panels=={k:p.isHidden() for k,p in win.workspaces.panels.items()}
         action.trigger(); assert t.simple; menu.deleteLater()
@@ -323,16 +339,16 @@ def run(directory):
         win.workspaces.set_timeline_simple(False); win.refresh(); baseline=doc.state
         t.setFocus(); app.processEvents()
         menu=t.drawing_track.context_menu(t.x_for(3.25))
-        next(a for a in menu.actions() if a.data()=='copy').trigger(); menu.deleteLater()
+        next(a for a in context_actions(menu) if a.data()=='copy').trigger(); menu.deleteLater()
         assert doc.state==baseline and doc.drawing_clipboard_length==4
         win.drawing.clipboard_actions['cut'].trigger()
         # The menu command targets the playhead, which has no drawing here.
         assert doc.state==baseline
         menu=t.drawing_track.context_menu(t.x_for(3.25))
-        next(a for a in menu.actions() if a.data()=='cut').trigger(); menu.deleteLater()
+        next(a for a in context_actions(menu) if a.data()=='cut').trigger(); menu.deleteLater()
         assert not doc.state.drawings and doc.state.segments==baseline.segments and doc.state.audio==baseline.audio
         menu=t.drawing_track.context_menu(t.x_for(30.25))
-        next(a for a in menu.actions() if a.data()=='paste').trigger(); menu.deleteLater()
+        next(a for a in context_actions(menu) if a.data()=='paste').trigger(); menu.deleteLater()
         assert [(k.start,k.end) for k in doc.state.drawings]==[(30,34)]
         win.undo(); win.undo(); assert doc.state==baseline
         for title,filename in [('Dessin','drawing-menu.png'),('Outils','tools-menu.png')]:
@@ -468,7 +484,7 @@ def run(directory):
                 assert sum(frame.samples for frame in check.decode(audio=0))==sample_at(audio_doc.state.length,audio_doc.fps)
         result.update(wav_export=True,mp3_export=True,export_formats=5)
         popup=win.createPopupMenu()
-        assert {'timeline_simple','units_time','units_frames','add_marker','delete_markers','delete_keys'} <= {a.data() for a in popup.actions() if isinstance(a.data(),str)}
+        assert {'timeline_simple','units_time','units_frames','add_marker','delete_markers','delete_keys'} <= {a.data() for item in popup.actions() if item.menu() for a in item.menu().actions() if isinstance(a.data(),str)}
         popup.deleteLater()
         options=ShortcutDialog(win.action_registry,win.preferences,win);options.show();options.show_key('Dessin/Ajouter un marqueur');app.processEvents()
         assert set(options.key_tables)=={key.split('/',1)[0] for key in win.action_registry}
@@ -490,7 +506,12 @@ def run(directory):
         from PySide6.QtWidgets import QListView
         from PySide6.QtCore import QStandardPaths,QUrl
         sidebar=browser.findChild(QListView,'sidebar'); desktop=QUrl.fromLocalFile(QStandardPaths.writableLocation(QStandardPaths.DesktopLocation))
-        assert any(sidebar.model().index(row,0).data(Qt.UserRole+1)==desktop and sidebar.model().index(row,0).data()==tr('Bureau') for row in range(sidebar.model().rowCount()))
+        entries=[sidebar.model().index(row,0) for row in range(sidebar.model().rowCount())]
+        desktop_rows=[index for index in entries if index.data(Qt.UserRole+1)==desktop]
+        if os.path.isdir(desktop.toLocalFile()):
+            assert len(desktop_rows)==1 and desktop_rows[0].data()==tr('Bureau')
+        else:
+            assert not desktop_rows
         browser.grab().save(str(output/'file-dialog.png')); browser.reject(); browser.deleteLater()
         def close_mode_options():
             dialog=app.activeModalWidget(); dialog.activateWindow(); app.processEvents(); dialog.grab().save(str(output/'mode-options.png'))
@@ -504,6 +525,8 @@ def run(directory):
         QTimer.singleShot(20,close_about_window); win.about()
         result.update(check_timecode_overlay(win))
         result.update(check_native_render())
+        result.update(check_playback_pitch())
+        result.update(check_quarter_speed_breath())
         result.update(check_cadence_change(win,output))
         result.update(check_preview_options(win,output))
         result.update(check_timestamp_preview(win,output))
@@ -518,9 +541,124 @@ def run(directory):
         result.update(check1182(win,output,media))
         from smoke1184 import check as check1184
         result.update(check1184(win,output,media))
+        result.update(check_selection_export(win, media, output))
         (output/'result.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     finally:
         win.doc.saved_signature=win.doc.signature(); win.close(); app.processEvents()
+
+
+def check_selection_export(win, media, folder):
+    from unittest.mock import patch
+    import av
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog
+    from export_dialog import ExportDialog
+    from model import Document, Segment, State
+
+    original = win.doc
+    trial = Document(Fraction(media['fps']))
+    trial.media = {media['id']: media}
+    trial.state = State((Segment(media['id'], 0, 12),))
+    trial.select(3, 8)
+    trial.invert_selection()
+    before = trial.state
+    assert before.selection_ranges() == ((0, 3), (8, 12))
+    counts = []
+    try:
+        win.install_doc(trial)
+        for entire, expected in ((False, 7), (True, 12)):
+            path = folder / ('scope-full.mp4' if entire else 'scope-selection.mp4')
+            def choose(dialog):
+                assert dialog.scope.currentIndex() == 0
+                if entire:
+                    dialog.scope.setCurrentIndex(1)
+                dialog.setDirectory(str(folder))
+                dialog.selectFile(path.name)
+                return QDialog.DialogCode.Accepted
+            with patch.object(ExportDialog, 'exec', choose), patch.object(win, 'export_done') as done, patch.object(win, 'error') as error:
+                win.action_registry['Fichier/Exporter…'][0].trigger()
+                deadline = time.monotonic() + 60
+                while win.job and time.monotonic() < deadline:
+                    QTest.qWait(20)
+                    time.sleep(.002)
+                assert win.job is None and not error.called, error.call_args
+                done.assert_called_once_with(str(path))
+            with av.open(str(path)) as clip:
+                count = sum(1 for frame in clip.decode(video=0))
+            assert count == expected and trial.state == before
+            counts.append(count)
+    finally:
+        win.install_doc(original)
+    return {'export_scope_frames': counts}
+
+
+def check_playback_pitch():
+    import numpy as np
+    from engine import PCMDevice, PLAYBACK_SPEEDS
+    from model import RATE, SAMPLE_BYTES
+
+    time_axis = np.arange(2*RATE) / RATE
+    frequencies = np.array([220., 440.])
+    samples = (12000 * np.sin(2*np.pi*time_axis[:,None]*frequencies)).astype('<i2').tobytes()
+
+    class Tone:
+        def read(self, start, count):
+            return samples[start*SAMPLE_BYTES:(start+count)*SAMPLE_BYTES]
+
+    peaks = {}
+    for speed in PLAYBACK_SPEEDS:
+        device = PCMDevice(Tone(), 0, 0, 2*RATE, 1, speed=speed)
+        try:
+            data = device.readData(round(2*RATE/speed)*SAMPLE_BYTES)
+        finally:
+            device.close()
+        if speed == 1:
+            assert data == samples
+        pcm = np.frombuffer(data, dtype='<i2').reshape(-1,2)
+        assert len(pcm) == round(2*RATE/speed)
+        middle = pcm[len(pcm)//4:3*len(pcm)//4]
+        spectrum = np.abs(np.fft.rfft(middle*np.hanning(len(middle))[:,None], axis=0))
+        measured = np.argmax(spectrum, axis=0)*RATE/len(middle)
+        assert np.all(np.abs(measured-frequencies) <= RATE/len(middle)), (speed, measured)
+        peaks[str(speed)] = measured.tolist()
+    return {'playback_pitch_hz': peaks}
+
+
+def check_quarter_speed_breath():
+    import numpy as np
+    from engine import PCMDevice
+    from model import RATE, SAMPLE_BYTES
+
+    frames = RATE//2
+    random = np.random.default_rng(2027)
+    breath = np.rint(3200*np.diff(random.normal(size=frames+1))).astype('<i2')
+    stereo = np.column_stack((breath,breath)).tobytes()
+
+    class Breath:
+        def read(self, start, count):
+            return stereo[start*SAMPLE_BYTES:(start+count)*SAMPLE_BYTES]
+
+    device = PCMDevice(Breath(), 0, 0, frames, 1, speed=.25)
+    try:
+        audio = np.frombuffer(device.readData(4*frames*SAMPLE_BYTES), '<i2').reshape(-1,2)
+    finally:
+        device.close()
+    assert len(audio) == 4*frames
+    # A stretched consonant should retain its energy without cycling through
+    # the same noise fragment. Compare non-overlapping snippets in the output.
+    samples = audio[:,0].astype(float)
+    energy_ratio = np.sqrt(np.mean(samples**2)/np.mean(breath.astype(float)**2))
+    assert .7 < energy_ratio < 1.3, energy_ratio
+    matches = []
+    for pos in np.linspace(6000,len(samples)-1000,31,dtype=int):
+        current = samples[pos:pos+420]
+        earlier = samples[pos-4300:pos-800+len(current)]
+        energy = np.r_[0.,np.cumsum(earlier**2)]
+        norm = np.sqrt(np.maximum(1., (current@current)*(energy[len(current):]-energy[:-len(current)])))
+        matches.append(float(np.max(np.correlate(earlier,current)/norm)))
+    median = float(np.median(matches))
+    assert median < .5, median
+    return {'quarter_speed_breath': dict(median_repeat=round(median,3), rms_ratio=round(float(energy_ratio),3))}
 
 
 def check_media_tracks(win,output,media):
@@ -989,7 +1127,7 @@ def check_timecode_overlay(window):
         def toggle_lock():
             menu=QApplication.activePopupWidget()
             try:
-                action=next(a for a in menu.actions() if a.data()=='timecode_lock')
+                action=next(a for a in context_actions(menu) if a.data()=='timecode_lock')
                 chosen.append((action.isChecked(),action.text())); action.trigger()
             finally: menu.close()
         point=overlay.rect().center().toPoint(); QTimer.singleShot(30,toggle_lock)

@@ -211,7 +211,7 @@ def test_copy_cut_after_frame_and_key_navigation(scene,application,simple):
     assert active_key(w.doc.state.drawings,8) and active_key(w.doc.state.drawings,12) is None
     for y in (1,t.ruler_y()+6,t.media_top()+7):
         menu=t.context_menu(QPoint(round(t.x_for(16.25)),y))
-        assert next(a for a in menu.actions() if a.data()=='paste').isEnabled()
+        assert next(a for item in menu.actions() for a in (item.menu().actions() if item.menu() else [item]) if a.data()=='paste').isEnabled()
         menu.deleteLater()
 
 

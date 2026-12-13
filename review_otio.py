@@ -7,7 +7,10 @@ from review_csv import ReviewRow, save_bytes
 from review_format import style_runs
 
 
-def write_otio(path, doc, movie, *, image_sequence=False):
+def write_otio(path, doc, movie, *, image_sequence=False, markers=None, frame_count=None):
+    from timeline_annotations import Annotations
+    if markers is None:
+        markers = Annotations.from_state(doc.state).markers
     rate=float(doc.fps)
     def span(start,duration):
         def time(value):
@@ -15,7 +18,7 @@ def write_otio(path, doc, movie, *, image_sequence=False):
         return {'OTIO_SCHEMA':'TimeRange.1','start_time':time(start),'duration':time(duration)}
     def item(schema, name, **fields):
         return dict(OTIO_SCHEMA=schema,name=name,metadata={},**fields)
-    length=span(0,doc.state.length)
+    length=span(0,doc.state.length if frame_count is None else frame_count)
     movie=Path(movie).resolve()
     if image_sequence:
         from urllib.parse import quote
@@ -29,22 +32,18 @@ def write_otio(path, doc, movie, *, image_sequence=False):
         source=item('ExternalReference.1','',target_url=movie.as_uri(),available_range=length)
     clip=item('Clip.2',movie.stem,effects=[],markers=[],source_range=length,
               media_references={'DEFAULT_MEDIA':source},active_media_reference_key='DEFAULT_MEDIA')
-    notes={f:(d,text) for f,d,text in doc.state.marker_notes}
-    names=dict(doc.state.marker_names)
-    styles=dict(doc.state.marker_styles)
-    markers=[]
-    for frame in doc.state.frame_markers:
-        duration, text = notes.get(frame,(1,''))
-        label=names.get(frame,'')
-        marker=item('Marker.2',text or label,comment=text,color='ORANGE',marked_range=span(frame,duration))
+    items=[]
+    for entry in markers:
+        marker=item('Marker.2',entry.text or entry.name,comment=entry.text,color='ORANGE',
+                    marked_range=span(entry.start,entry.end-entry.start))
         # RV preserves marker names, ranges and metadata when saving an OTIO.
-        marker['metadata']['Cadence']={'name':label,'note':text}
-        if frame in styles: marker['metadata']['Cadence']['styles']=styles[frame]
-        markers.append(marker)
+        marker['metadata']['Cadence']={'name':entry.name,'note':entry.text}
+        if entry.styles: marker['metadata']['Cadence']['styles']=entry.styles
+        items.append(marker)
     audio=movie.suffix.lower() in ('.wav','.mp3')
     kind='Audio' if audio else 'Video'
-    track=item('Track.1',kind,kind=kind,effects=[],markers=[] if audio else markers,source_range=None,children=[clip])
-    stack=item('Stack.1','tracks',effects=[],markers=markers if audio else [],source_range=None,children=[track])
+    track=item('Track.1',kind,kind=kind,effects=[],markers=[] if audio else items,source_range=None,children=[clip])
+    stack=item('Stack.1','tracks',effects=[],markers=items if audio else [],source_range=None,children=[track])
     timeline=item('Timeline.1',movie.stem,global_start_time=None,tracks=stack)
     save_bytes(path,json.dumps(timeline,ensure_ascii=False,indent=2).encode('utf-8'))
 

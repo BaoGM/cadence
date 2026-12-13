@@ -49,11 +49,9 @@ class BandScrub(QObject):
                 t.hover_x = x
                 t.update()
             return False
-        if kind == QEvent.MouseButtonRelease:
-            if event.button() != Qt.LeftButton:
+        if kind == QEvent.MouseButtonRelease or kind == QEvent.MouseMove and not event.buttons() & Qt.LeftButton:
+            if kind == QEvent.MouseButtonRelease and event.button() != Qt.LeftButton:
                 return False
-            if frame != t.range_frame:
-                t.update_range_drag(frame, event.modifiers())
             self.pressed = None
             t.finish_range_drag()
         else:
@@ -101,6 +99,13 @@ class MarkerDrag(QObject):
             if self.part=='seek':
                 t.begin_range_drag(self.source)
         elif kind == QEvent.MouseMove or kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            if self.part == 'seek' and (kind == QEvent.MouseButtonRelease or not event.buttons() & Qt.LeftButton):
+                source, moved = self.source, self.moved
+                self.finish()
+                if not moved:
+                    t.seek.emit(source)
+                event.accept()
+                return True
             dx = self.drag.move(event.globalPosition()).x()
             if not t.state or self.points is not t.state.frame_markers or self.notes is not t.state.marker_notes:
                 self.finish()

@@ -25,6 +25,37 @@ def drop(widget, paths, point=None):
         assert event.isAccepted() and event.dropAction() == Qt.CopyAction
 
 
+def test_external_drop_never_confirms_a_move(window, tmp_path, monkeypatch):
+    from widgets import Viewer
+    viewer = Viewer()
+    received = []
+    monkeypatch.setattr(window, 'drop_paths', received.append)
+    viewer.fileDropped.connect(received.append)
+    folder = tmp_path / 'originals'
+    folder.mkdir()
+    media = folder / 'original.mov'
+    media.write_bytes(b'keep')
+    data = QMimeData()
+    paths = [folder.as_posix(), media.as_posix()]
+    data.setUrls([QUrl.fromLocalFile(path) for path in paths])
+    for target in (window, viewer):
+        for actions in (Qt.MoveAction, Qt.MoveAction | Qt.CopyAction):
+            received.clear()
+            args = actions, data, Qt.LeftButton, Qt.ShiftModifier
+            enter = QDragEnterEvent(QPoint(1, 1), *args)
+            release = QDropEvent(QPointF(1, 1), *args)
+            target.dragEnterEvent(enter)
+            target.dropEvent(release)
+            for event in (enter, release):
+                assert event.proposedAction() == Qt.MoveAction
+                if actions == Qt.MoveAction:
+                    assert not event.isAccepted()
+                else:
+                    assert event.isAccepted() and event.dropAction() == Qt.CopyAction
+            assert received == ([] if actions == Qt.MoveAction else [paths])
+    assert media.read_bytes() == b'keep'
+
+
 def test_explorer_drop_on_tab_headers_and_reference_queue(window, clips, application, tmp_path):
     w = window
     w.install_doc(Document())
@@ -126,7 +157,7 @@ def test_context_delete_video_removes_empty_track_and_keeps_source(window, tmp_p
     before = w.doc.state
     timeline = w.timeline
     menu = timeline.context_menu(QPoint(round(timeline.x_for(3)), timeline.track_y('video') + 8))
-    next(action for action in menu.actions() if action.text() == tr('Supprimer la vidéo')).trigger()
+    next(action for item in menu.actions() if item.menu() for action in item.menu().actions() if action.text() == tr('Supprimer la vidéo')).trigger()
     menu.deleteLater()
     assert w.doc.state.tracks == (other,) and w.doc.state.length == 0
     assert not w.viewer.loaded
@@ -175,7 +206,7 @@ def test_context_delete_middle_and_last_linked_clip(window):
     window.link_tracks.setChecked(True)
     def remove_at(frame):
         menu = timeline.context_menu(QPoint(round(timeline.x_for(frame)), timeline.track_y('video') + 8))
-        next(action for action in menu.actions() if action.text() == tr('Supprimer la vidéo')).trigger()
+        next(action for item in menu.actions() if item.menu() for action in item.menu().actions() if action.text() == tr('Supprimer la vidéo')).trigger()
         menu.deleteLater()
     remove_at(start+3)
     assert doc.state.segments == doc.state.audio == (before.segments[0], before.segments[2])

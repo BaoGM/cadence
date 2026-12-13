@@ -7,19 +7,40 @@ from library_style import (icon, style_button, panel_strip, panel_heading, Libra
                            TreeRows, SourceRows, SYMBOL_ROLE, EmptyHint, set_preview)
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QTimer, QFile, QSignalBlocker, QEvent, QMimeData, QItemSelectionModel
+from PySide6.QtCore import Qt, Signal, QTimer, QSignalBlocker, QEvent, QMimeData, QItemSelectionModel
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
 from shiboken6 import isValid
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem,
                               QListWidget, QListWidgetItem, QAbstractItemView, QPushButton,
-                              QMenu, QFileDialog, QInputDialog, QMessageBox, QSplitter,
+                              QMenu, QFileDialog, QInputDialog, QSplitter,
                               QScrollArea, QLayout, QLabel)
 
 from playlist_store import PlaylistStore, scan_folder, has_subfolders, copy_into_folder, canonical, path_key, VIDEO_EXTENSIONS
 from ui_text import tr
 
 LIBRARY_MIME='application/x-cadence-library'
+
+
+def library_paths(parent, title, mode):
+    dialog = QFileDialog(parent, title)
+    try:
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog)
+        dialog.setOption(QFileDialog.Option.ReadOnly)
+        dialog.setFileMode(mode)
+        dialog.setViewMode(QFileDialog.ViewMode.List)
+        if mode == QFileDialog.FileMode.Directory:
+            dialog.setOption(QFileDialog.Option.ShowDirsOnly)
+        else:
+            dialog.setOption(QFileDialog.Option.HideNameFilterDetails)
+            dialog.setNameFilter(tr('Vidéos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.mpg *.mpeg *.mts *.m2ts *.wmv *.gif)'))
+        # A read-only model can still start a filesystem drag to an external target.
+        for view in dialog.findChildren(QAbstractItemView):
+            view.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop)
+            view.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
+        return dialog.selectedFiles() if dialog.exec() else []
+    finally:
+        dialog.deleteLater()
 
 
 class PlaylistTree(LibraryTree):
@@ -136,6 +157,7 @@ class PlaylistPanel(QWidget):
         self.remove_button = QPushButton(tr('Retirer de la liste')); self.remove_button.clicked.connect(self.remove_files); row.addWidget(self.remove_button)
         row.insertStretch(1)
         style_button(self.add_button,'plus'); style_button(self.remove_button,'minus',True)
+        self.remove_button.setToolTip(tr('Retirer de la liste sans effacer les fichiers du disque'))
         scroll.setMinimumWidth(204); scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.open_button_maximum=self.open_button.maximumWidth()
         self.header_viewport=scroll.viewport()
@@ -343,9 +365,7 @@ class PlaylistPanel(QWidget):
         menu.exec(self.mapToGlobal(self.rect().topLeft()))
 
     def choose_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, tr('Ajouter des vidéos'), '',
-            tr('Vidéos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.mpg *.mpeg *.mts *.m2ts *.wmv *.gif)'))
-        return paths
+        return library_paths(self, tr('Ajouter des vidéos'), QFileDialog.FileMode.ExistingFiles)
 
     def new_list(self, paths=()):
         if self.w.job or not self.store: return
@@ -359,8 +379,9 @@ class PlaylistPanel(QWidget):
         if paths: self.new_list(paths)
 
     def follow_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, tr('Suivre un dossier'))
-        if not folder: return
+        paths = library_paths(self, tr('Suivre un dossier'), QFileDialog.FileMode.Directory)
+        if not paths: return
+        folder = paths[0]
         identity = self.run(lambda: self.store.create(Path(folder).name, root=folder))
         if identity: self.rebuild((identity, folder))
 
@@ -399,9 +420,18 @@ class PlaylistPanel(QWidget):
         if self.w.job: self.show_files(); return
         self.run(lambda: self.store.set_files(identity, self.all_paths(), folder))
 
+    def preserve_exclusions(self, item):
+        # A refresh started before a removal must not bring that item back.
+        token = id(item)
+        if token in self.scans:
+            _, _, original_files = self.scans[token]
+            self.scans[token] = (item, False, original_files)
+
     def remove_files(self):
         if self.w.job or not self.current: return
-        removed = self.selected_paths(); keys = {path_key(p) for p in removed}
+        removed = self.selected_paths()
+        if not removed: return
+        keys = {path_key(p) for p in removed}
         identity, folder = self.current
         if identity=='temporary':
             record=next((r for r in self.temporary if r['id']==folder),None)
@@ -410,24 +440,10 @@ class PlaylistPanel(QWidget):
                 record.setdefault('hidden_paths',set()).update(row_ids[self.files.row(item)] for item in self.files.selectedItems())
                 self.show_files()
             return
-        self.run(lambda: self.store.set_files(identity, [p for p in self.all_paths() if path_key(p) not in keys], folder, removed))
-        self.show_files()
-
-    def trash_files(self):
-        if self.w.job or not self.current or self.current[0] == 'temporary': return
-        paths = self.selected_paths()
-        if not paths: return
-        text = tr('Mettre les fichiers sélectionnés à la corbeille ? Ils ne seront plus disponibles pour les autres listes et projets.')
-        if QMessageBox.question(self, tr('Corbeille'), text + '\n\n' + '\n'.join(paths),
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes: return
-        removed = []
-        for path in paths:
-            ok, _ = QFile.moveToTrash(path)
-            if ok: removed.append(path)
-            else: self.w.error(tr('Impossible de mettre ce fichier à la corbeille :') + '\n' + path)
-        identity, folder = self.current
-        self.run(lambda: self.store.set_files(identity, [p for p in self.all_paths() if p not in removed], folder, removed))
+        def remove():
+            self.store.set_files(identity, [p for p in self.all_paths() if path_key(p) not in keys], folder, removed)
+            self.preserve_exclusions(self.tree.currentItem())
+        self.run(remove)
         self.show_files()
 
     def files_menu(self, point):
@@ -440,16 +456,15 @@ class PlaylistPanel(QWidget):
             menu.exec(self.files.mapToGlobal(point)); return
         if len(self.files.selectedItems()) == 1: menu.addAction(tr('Remplacer le chemin…'), self.relocate_file)
         menu.addAction(tr('Afficher dans l’explorateur'), lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(item.data(Qt.ItemDataRole.UserRole)).parent))))
-        menu.addSeparator(); menu.addAction(tr('Mettre à la corbeille…'), self.trash_files)
         menu.exec(self.files.mapToGlobal(point))
 
     def relocate_file(self):
         if self.w.job or not self.current or self.current[0] == 'temporary': return
         selected = self.selected_paths()
         if len(selected) != 1: return
-        replacement, _ = QFileDialog.getOpenFileName(self, tr('Retrouver la vidéo'), '',
-            tr('Vidéos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.mpg *.mpeg *.mts *.m2ts *.wmv *.gif)'))
-        if not replacement: return
+        chosen = library_paths(self, tr('Retrouver la vidéo'), QFileDialog.FileMode.ExistingFile)
+        if not chosen: return
+        replacement = chosen[0]
         identity, folder = self.current; previous = selected[0]; paths = self.all_paths()
         def success(copied):
             self.run(lambda: self.store.set_files(identity, [copied[0] if p == previous else p for p in paths], folder, [previous]))
@@ -508,7 +523,9 @@ class PlaylistPanel(QWidget):
             self.temporary=[rec for rec in self.temporary if rec['id'] not in temporary]
             with QSignalBlocker(self.tree):
                 for item in items:
-                    if item.treeWidget() is self.tree: item.parent().removeChild(item)
+                    if item.treeWidget() is self.tree:
+                        self.preserve_exclusions(item.parent())
+                        item.parent().removeChild(item)
             self.selected(self.tree.currentItem(),None)
         self.run(remove)
 

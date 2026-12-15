@@ -164,6 +164,9 @@ class PlaylistPanel(QWidget):
         row.setContentsMargins(6, 6, 6, 6)
         row.setSpacing(4)
         new = QPushButton(tr('Nouveau…')); new.clicked.connect(self.create_menu); row.addWidget(new)
+        self.new_button = new
+        new.setAccessibleName(tr('Nouveau…'))
+        new.setToolTip(tr('Nouveau…'))
         self.open_button = QPushButton(tr('Ouvrir')); self.open_button.clicked.connect(self.open_current); row.addWidget(self.open_button)
         row.addStretch()
         self.tree_sort_button = style_button(QPushButton(), 'library-sort', True)
@@ -220,6 +223,7 @@ class PlaylistPanel(QWidget):
         style_button(self.add_button,'plus'); style_button(self.remove_button,'minus',True)
         self.remove_button.setToolTip(tr('Retirer de la liste sans effacer les fichiers du disque'))
         scroll.setMinimumWidth(204); scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.new_button_maximum = new.maximumWidth()
         self.open_button_maximum=self.open_button.maximumWidth()
         self.header_viewport=scroll.viewport()
         self.header_viewport.installEventFilter(self)
@@ -235,6 +239,12 @@ class PlaylistPanel(QWidget):
 
     def eventFilter(self,obj,event):
         if obj is self.header_viewport and event.type()==QEvent.Type.Resize:
+            self.new_button.setText('' if obj.width() < 220 else tr('Nouveau…'))
+            if obj.width() < 220:
+                self.new_button.setFixedWidth(30)
+            else:
+                self.new_button.setMinimumWidth(0)
+                self.new_button.setMaximumWidth(self.new_button_maximum)
             narrow=obj.width()<262
             self.open_button.setText('' if narrow else tr('Ouvrir'))
             if narrow: self.open_button.setFixedWidth(30)

@@ -83,5 +83,16 @@
   "tests/test_timeline_cost237.py",
   "tests/test_track_animation241.py",
   "tests/test_track_ui234.py",
-  "tests/test_tracks234.py"
+  "tests/test_tracks234.py",
+  "tests/test_admin244.py",
+  "tests/test_audio246.py",
+  "tests/test_dialogs247.py",
+  "tests/test_flow244.py",
+  "tests/test_library_sort244.py",
+  "tests/test_library_sort245.py",
+  "tests/test_long_timeline246.py",
+  "tests/test_panels245.py",
+  "tests/test_pcm246.py",
+  "tests/test_timeline_playlist243.py",
+  "tests/test_transport244.py"
 ]

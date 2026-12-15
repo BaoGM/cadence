@@ -127,11 +127,26 @@ def load_preferences(registry):
     except (OSError,ValueError,TypeError): return defaults(registry)
 
 def write_file(path,data):
-    path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
+    import admin_mode
+    path=Path(path)
+    if path.resolve() == preference_path().resolve() and not admin_mode.allowed():
+        # A concurrent administrator may have changed the setting since the dialog opened.
+        data.update(saved_update_settings())
+    path.parent.mkdir(parents=True,exist_ok=True)
     chunks = json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(data)
     write_json_chunks(path, chunks, SETTINGS_BYTES, 'Fichier trop volumineux.')
 
-def save_preferences(data): write_file(preference_path(),data)
+UPDATE_SETTINGS = ('auto_update_check', 'update_previews')
+
+def saved_update_settings():
+    try:
+        data = read_object(preference_path())
+    except (OSError, ValueError, TypeError):
+        data = {}
+    return {key: data.get(key, True) is not False for key in UPDATE_SETTINGS}
+
+def save_preferences(data):
+    write_file(preference_path(),data)
 
 def switch_keyboard_layout(data,layout,registry):
     current=data['keyboard_layout']
@@ -179,10 +194,20 @@ class ShortcutDialog(QDialog):
         self.tooltips=QCheckBox(tr('Afficher les infobulles')); interface_col.addWidget(self.tooltips)
         self.pin_read_bars=QCheckBox(tr('Toujours afficher les bandeaux en mode Lecture')); interface_col.addWidget(self.pin_read_bars)
         self.marker_comments_hover=QCheckBox(tr('Commentaires au survol des marqueurs')); interface_col.addWidget(self.marker_comments_hover)
+        self.reset_controls = QPushButton(tr('Taille initiale des commandes de lecture'))
+        self.reset_controls.setEnabled(hasattr(parent,'compact_transport'))
+        if self.reset_controls.isEnabled():
+            self.reset_controls.clicked.connect(parent.compact_transport.reset_size)
+        interface_col.addWidget(self.reset_controls,0,Qt.AlignLeft)
         restore=QPushButton(tr('Restaurer l’interface')); restore.setEnabled(hasattr(parent,'workspaces')); restore.clicked.connect(self.restore_interface); interface_col.addWidget(restore,0,Qt.AlignmentFlag.AlignLeft); interface_col.addStretch()
         updates=section('Mises à jour'); updates_col=QVBoxLayout(updates); general.addWidget(updates)
         self.auto_update_check=QCheckBox(tr('Vérifier automatiquement les mises à jour')); updates_col.addWidget(self.auto_update_check)
+        import admin_mode
         self.update_previews=QCheckBox(tr('Proposer les versions de test')); updates_col.addWidget(self.update_previews)
+        elevated = admin_mode.allowed()
+        for option in (self.auto_update_check, self.update_previews):
+            option.setEnabled(elevated)
+            option.setToolTip(tr('Modification réservée au mode administrateur Windows.'))
         prefs.setObjectName('optionsPreferences')
         general.addStretch(); tabs.addTab(scroll_page(prefs,maintenance),tr('Préférences')); self.cache_probe=CacheProbe(self); self.cache_probe.ready.connect(self.cache_ready); self.cache_generation=0
         QTimer.singleShot(0,self.update_cache_label)
@@ -309,7 +334,10 @@ class ShortcutDialog(QDialog):
         data['tooltips']=self.tooltips.isChecked()
         data['pin_read_bars']=self.pin_read_bars.isChecked()
         data['marker_comments_hover']=self.marker_comments_hover.isChecked()
-        data['auto_update_check']=self.auto_update_check.isChecked(); data['update_previews']=self.update_previews.isChecked()
+        import admin_mode
+        elevated = admin_mode.allowed()
+        for key in UPDATE_SETTINGS:
+            data[key] = getattr(self,key).isChecked() if elevated else self.live_data.get(key,True)
         data['keyboard_layout']=self.keyboard_layout.currentText(); data['shortcut_profiles']=self.live_data.get('shortcut_profiles',{})
         data['video_renderer']=self.video_renderer.currentData()
         data['ram_cache_mb']=self.ram_cache.value()

@@ -373,6 +373,7 @@ class Timeline(TrackRows,QWidget):
     trimPreviewChanged=Signal(object)
     mediaEdgeFocused=Signal(int)
     mediaReversed=Signal(str,str,int,bool)
+    flowLinkChanged=Signal(str,int,str)
     mediaReferenceRequested=Signal(str)
     cadenceRequested=Signal(int,int)
     scrubStarted=Signal()
@@ -711,6 +712,9 @@ class Timeline(TrackRows,QWidget):
             action=menu.addAction(tr('Changer la cadence…')); action.setEnabled(key is not None and self.media.get(key,{}).get('has_video',True)); action.triggered.connect(lambda:self.cadenceRequested.emit(da,db))
             action=menu.addAction(tr('Dupliquer le média')); action.setEnabled(segment.media is not None); action.triggered.connect(lambda:self.duplicated.emit(da,db,-1))
             if segment.media is not None:
+                if track == 'video':
+                    from flow_link import add_flow_menu
+                    add_flow_menu(menu, self, current.info.id, frame, segment)
                 action=menu.addAction(tr('Lecture inversée'))
                 action.setData('reverse_clip'); action.setCheckable(True); action.setChecked(segment.reversed)
                 action.triggered.connect(lambda:self.mediaReversed.emit(current.info.id,track,frame,self.linked))
@@ -826,7 +830,37 @@ class Timeline(TrackRows,QWidget):
         else:
             return False
         return True
+    playlist_panel = None
+    playlist_spans = None
+
+    def playlist_pointer(self, event, release=False):
+        if not self.playlist_spans or self.gesture not in ('move', 'transfer'):
+            return False
+        panel = self.playlist_panel
+        point = event.globalPosition().toPoint()
+        # Preserve horizontal drags past the screen edge while the pointer stays on the track.
+        outside = not 0 <= event.position().y() < self.height()
+        valid = (event.modifiers() == Qt.AltModifier and (release or event.buttons() & Qt.LeftButton)
+                 and panel.accepts_timeline_clip(point))
+        if release:
+            if not valid and not outside:
+                return False
+            spans = self.playlist_spans
+            self.cancel_clip_drag()
+            if valid:
+                panel.append_timeline_spans(*spans)
+            return True
+        if valid or not panel.clip_border.isHidden():
+            panel.show_clip_target(bool(valid))
+            if valid: self.setCursor(Qt.DragCopyCursor)
+            else: self.unsetCursor()
+        return valid or outside
+
     def clear_clip_drag(self,restore_preview=True):
+        if self.playlist_spans:
+            self.playlist_spans = None
+            self.playlist_panel.show_clip_target(False)
+            self.unsetCursor()
         if self.clip_trim.plan:
             self.clip_trim.plan=None
             if restore_preview: self.view_start=self.clip_trim.original_view
@@ -838,6 +872,8 @@ class Timeline(TrackRows,QWidget):
         self.move_span=None; self.drop_frame=None; self.ghost_x=None; self.animated_x=None
         self.drag_animation.stop(); self.clip_preview.clear(); self.finish_range_drag()
     def keyReleaseEvent(self,e):
+        if e.key()==Qt.Key_Alt and not e.isAutoRepeat() and self.playlist_spans and not self.playlist_panel.clip_border.isHidden():
+            self.cancel_clip_drag(); e.accept(); return
         if e.key()==Qt.Key_Control and not e.isAutoRepeat() and self.clip_trim.plan:
             self.cancel_clip_drag(); e.accept(); return
         if not self.range_key_event(e,False): super().keyReleaseEvent(e)
@@ -876,6 +912,12 @@ class Timeline(TrackRows,QWidget):
             track='audio' if not self.simple and self.active_media.info.audio_expanded and e.position().y()>=self.track_y('audio')-4 else 'video'
             span=self.media_span_at(frame,track)
             if span is None: self.anchor=None; return
+            if self.playlist_panel and e.modifiers()==Qt.AltModifier and track=='video':
+                on_row = (self.simple_track_rect().contains(e.position()) if self.simple
+                          else self.media_row_at(e.position().y()) is not None)
+                if on_row and e.position().x() >= self.track_left() and locate(self.active_media.segments,frame)[0] is not None:
+                    ranges = self.state.selection_ranges(self.active_media.info.id) if self.state.selected_clips else ()
+                    self.playlist_spans = (self.active_media.segments, ranges if span in ranges else (span,))
             self.gesture='move'; self.move_span=(*span,track); self.grab_offset=e.position().x()-self.x_for(span[0]); self.target_drop(e.position().x())
         else:
             self.begin_range_drag(frame); self.gesture=self.update_range_drag(frame,e.modifiers())
@@ -899,6 +941,7 @@ class Timeline(TrackRows,QWidget):
         elif edge: self.setCursor(Qt.CursorShape.SizeHorCursor)
         self.hover_x=e.position().x()
         if self.anchor is None: self.update(); return
+        if self.playlist_pointer(e): return
         if self.gesture in ('scrub', 'select'):
             # Windows may deliver the first hover before the release reaches this widget.
             if not e.buttons() & Qt.LeftButton:
@@ -916,6 +959,7 @@ class Timeline(TrackRows,QWidget):
         if self.clip_trim.plan and e.button()==Qt.LeftButton:
             self.clip_trim.release(e); return
         if self.release_media_title(e): return
+        if e.button()==Qt.LeftButton and self.playlist_pointer(e,release=True): return
         drag=getattr(self,'_timeline_drag',None)
         if getattr(self,'cross_origin',None) and not e.modifiers() & Qt.AltModifier:
             if drag: drag.finish()

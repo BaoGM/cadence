@@ -7,6 +7,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 
 PATHS = {
+    'library-sort': 'M3 5H14 M3 10H11 M3 15H8 M17 5V19 M13 15L17 19L21 15',
     'favorite': 'M12 2.8L14.9 8.7L21.5 9.7L16.7 14.3L17.9 20.9L12 17.8L6.1 20.9L7.3 14.3L2.5 9.7L9.1 8.7Z',
     'time-warp': 'M3.5 18.5L8 12.5H13.5L20.5 4.5 M6.5 11H9.5V14H6.5Z M12 11H15V14H12Z',
     'exposure': 'M3.5 8V16 M20.5 8V16 M4 12H20',

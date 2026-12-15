@@ -2,6 +2,7 @@
 """Local support bundles and the public cadenceplayer.org form contract."""
 
 from datetime import datetime
+import admin_mode
 import http.client
 import json
 import logging
@@ -27,19 +28,33 @@ LABELS = {
     'log': ('Journal (facultatif)', 'Log (optional)'),
     'security': ('Faille · privé', 'Vulnerability · private'),
     'bug': ('Problème · public', 'Issue · public'),
+    'suggestion': ('Suggestion', 'Suggestion'),
+    'idea': ('Titre de la suggestion', 'Suggestion title'),
+    'context': ('Contexte d’utilisation', 'Use case'),
+    'proposal': ('Amélioration proposée', 'Proposed change'),
+    'benefit': ('Bénéfice attendu', 'Expected benefit'),
 }
 
 
 def label(report, key):
+    if report['kind'] == 'suggestion':
+        key = {'title':'idea', 'steps':'context', 'actual':'proposal', 'expected':'benefit'}.get(key, key)
     if key == 'actual' and report['kind'] == 'security':
         key = 'impact'
     return LABELS[key][report['lang'] == 'en']
 
 
+def for_github(report):
+    # The current public endpoint accepts public issues and private advisories.
+    if report['kind'] != 'suggestion':
+        return dict(report)
+    return dict(report, kind='bug', title='[Suggestion] ' + report['title'],
+                **{key:label(report,key) + ' · ' + report[key] for key in ('steps','actual','expected')})
+
 def validate(report):
     private = report['kind'] == 'security'
     unused = 'expected' if private else 'contact'
-    if report['kind'] not in ('bug', 'security') or report[unused]:
+    if report['kind'] not in ('bug', 'security', 'suggestion') or report[unused]:
         return 'invalid'
     size = 0
     for key, limit in LIMITS.items():
@@ -121,6 +136,11 @@ def _request(payload=None):
 def submit(report):
     if validate(report):
         return 'invalid', ''
+    report = for_github(report)
+    if validate(report):
+        return 'invalid', ''
+    if not admin_mode.allowed():
+        return 'denied', ''
     sending = False
     try:
         status, result = _request()
@@ -128,6 +148,8 @@ def submit(report):
         if status != 200 or not isinstance(proof, str) or not re.fullmatch(r'\d{10}\.[0-9a-f]{32}\.[0-9a-f]{64}', proof):
             return 'unavailable', ''
         time.sleep(2.1)  # Server proof must be at least two seconds old.
+        if not admin_mode.allowed():
+            return 'denied', ''
         sending = True
         status, result = _request(dict(report, challenge=proof, website=''))
         if status != 201:

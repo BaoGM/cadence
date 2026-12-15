@@ -14,10 +14,10 @@ from shiboken6 import isValid
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem,
                               QListWidget, QListWidgetItem, QAbstractItemView, QPushButton,
                               QMenu, QFileDialog, QInputDialog, QSplitter,
-                              QScrollArea, QLayout, QLabel)
+                              QScrollArea, QLayout, QLabel, QFrame)
 
 from playlist_store import PlaylistStore, scan_folder, has_subfolders, copy_into_folder, canonical, path_key, VIDEO_EXTENSIONS
-from ui_text import tr
+from ui_text import language, tr
 
 LIBRARY_MIME='application/x-cadence-library'
 
@@ -41,6 +41,51 @@ def library_paths(parent, title, mode):
         return dialog.selectedFiles() if dialog.exec() else []
     finally:
         dialog.deleteLater()
+
+
+def sort_labels():
+    if language() == 'en':
+        return ('Sort library', {'manual':'Manual order', 'name':'Alphabetical',
+                                 'added':'Date added', 'opened':'Last opened'}, ('Ascending', 'Descending'))
+    return ('Trier la bibliothèque', {'manual':'Ordre manuel', 'name':'Ordre alphabétique',
+                                      'added':'Date d’ajout', 'opened':'Dernière ouverture'}, ('Croissant', 'Décroissant'))
+
+def update_sort_button(button, title, mode, descending):
+    _, labels, directions = sort_labels()
+    details = labels[mode]
+    if mode != 'manual':
+        details += ' · ' + directions[descending]
+    button.setAccessibleName(title)
+    button.setToolTip(title + '\n' + details)
+    button.setIcon(icon('library-sort', mode != 'manual'))
+
+
+def choose_sort_order(button, mode, descending):
+    menu = QMenu(button)
+    _, labels, directions = sort_labels()
+    choices = {}
+    for key, label in labels.items():
+        action = menu.addAction(label)
+        action.setCheckable(True)
+        action.setChecked(key == mode)
+        choices[action] = key, descending if key == mode else key in ('added','opened')
+    menu.addSeparator()
+    for reverse, label in enumerate(directions):
+        action = menu.addAction(label)
+        action.setCheckable(True)
+        action.setEnabled(mode != 'manual')
+        action.setChecked(mode != 'manual' and reverse == descending)
+        choices[action] = mode, bool(reverse)
+    chosen = menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+    menu.deleteLater()
+    return choices.get(chosen)
+
+
+class PlaylistNode(QTreeWidgetItem):
+    rank = 0
+
+    def __lt__(self, other):
+        return self.rank < other.rank
 
 
 class PlaylistTree(LibraryTree):
@@ -116,9 +161,16 @@ class PlaylistPanel(QWidget):
         layout = QVBoxLayout(content); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(0)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         row = panel_strip(layout)
+        row.setContentsMargins(6, 6, 6, 6)
+        row.setSpacing(4)
         new = QPushButton(tr('Nouveau…')); new.clicked.connect(self.create_menu); row.addWidget(new)
         self.open_button = QPushButton(tr('Ouvrir')); self.open_button.clicked.connect(self.open_current); row.addWidget(self.open_button)
-        row.addStretch(); self.refresh_button = QPushButton(tr('Actualiser')); self.refresh_button.clicked.connect(lambda: self.browse(refresh=True)); row.addWidget(self.refresh_button)
+        row.addStretch()
+        self.tree_sort_button = style_button(QPushButton(), 'library-sort', True)
+        self.tree_sort_button.setEnabled(self.store is not None)
+        self.tree_sort_button.clicked.connect(lambda: self.choose_sort(tree=True))
+        row.addWidget(self.tree_sort_button)
+        self.refresh_button = QPushButton(tr('Actualiser')); self.refresh_button.clicked.connect(lambda: self.browse(refresh=True)); row.addWidget(self.refresh_button)
         style_button(new,'plus'); style_button(self.open_button,'open'); style_button(self.refresh_button,'refresh',True)
         splitter = LibrarySplitter(Qt.Orientation.Vertical); splitter.setHandleWidth(6); splitter.setChildrenCollapsible(False)
         self.tree = PlaylistTree(); self.tree.setHeaderHidden(True)
@@ -143,8 +195,17 @@ class PlaylistPanel(QWidget):
         self.files.customContextMenuRequested.connect(self.files_menu)
         files_panel=QWidget(); file_layout=QVBoxLayout(files_panel)
         file_layout.setContentsMargins(0,0,0,0); file_layout.setSpacing(0)
-        self.folder_label,self.folder_count=panel_heading(panel_strip(file_layout,'heading'),'')
+        heading = panel_strip(file_layout, 'heading')
+        heading.setContentsMargins(13, 1, 6, 1)
+        self.folder_label, self.folder_count = panel_heading(heading, '')
+        self.file_sort_button = style_button(QPushButton(), 'library-sort', True)
+        self.file_sort_button.clicked.connect(lambda: self.choose_sort(tree=False))
+        heading.addWidget(self.file_sort_button)
         file_layout.addWidget(self.files,1)
+        self.clip_border = QFrame(self.files.viewport())
+        self.clip_border.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.clip_border.setStyleSheet('background: transparent; border: 2px solid #72e6cf;')
+        self.clip_border.hide()
         splitter.addWidget(files_panel); layout.addWidget(splitter, 1)
         splitter.setStretchFactor(0,0); splitter.setStretchFactor(1,1); splitter.setSizes([164,225])
         self.file_error = QLabel()
@@ -162,6 +223,7 @@ class PlaylistPanel(QWidget):
         self.open_button_maximum=self.open_button.maximumWidth()
         self.header_viewport=scroll.viewport()
         self.header_viewport.installEventFilter(self)
+        self.update_sort_buttons()
         self.rebuild()
 
     def showEvent(self, event):
@@ -173,19 +235,80 @@ class PlaylistPanel(QWidget):
 
     def eventFilter(self,obj,event):
         if obj is self.header_viewport and event.type()==QEvent.Type.Resize:
-            narrow=obj.width()<235
+            narrow=obj.width()<262
             self.open_button.setText('' if narrow else tr('Ouvrir'))
             if narrow: self.open_button.setFixedWidth(30)
             else:
                 self.open_button.setMinimumWidth(0); self.open_button.setMaximumWidth(self.open_button_maximum)
         return super().eventFilter(obj,event)
 
+    def update_sort_buttons(self):
+        if not self.store: return
+        tree = 'Sort folders and playlists' if language() == 'en' else 'Trier les dossiers et listes'
+        files = 'Sort files' if language() == 'en' else 'Trier les fichiers'
+        update_sort_button(self.tree_sort_button, tree, *self.store.tree_order)
+        update_sort_button(self.file_sort_button, files, *self.store.file_order)
+
+    def choose_sort(self, *, tree):
+        if not self.store: return
+        if tree:
+            order = choose_sort_order(self.tree_sort_button, *self.store.tree_order)
+        else:
+            order = choose_sort_order(self.file_sort_button, *self.store.file_order)
+        if order:
+            self.apply_sort(*order, tree=tree)
+
+    def apply_sort(self, mode, descending=False, *, tree=False):
+        self.run(lambda: self.store.set_sort(mode, descending, tree=tree))
+        self.update_sort_buttons()
+        if tree:
+            self.sort_tree(restore_manual=True)
+            if self.tree.currentItem():
+                self.tree.scrollToItem(self.tree.currentItem())
+        else:
+            self.refresh_order()
+
+    def refresh_order(self):
+        if not self.current or self.current[0] == 'temporary': return
+        selected = set(self.selected_paths())
+        self.show_files()
+        if selected:
+            for i in range(self.files.count()):
+                row = self.files.item(i)
+                if row.data(Qt.UserRole) in selected:
+                    row.setSelected(True)
+
+    def sort_tree(self, *, restore_manual=False):
+        if not self.store or self.store.tree_order[0] == 'manual' and not restore_manual: return
+        entries = {entry['id']: entry for entry in self.store.entries}
+        def dates(item, mode):
+            identity, folder = item.data(0, Qt.UserRole)
+            entry = entries[identity]
+            if folder and folder != entry.get('root'):
+                entry = entry['folders'].get(folder, {})
+            return entry.get(mode)
+        # Reorder siblings in place so pending scans, selections and expanded branches survive.
+        pending = [self.tree.topLevelItem(i) for i in (0, 1)]
+        while pending:
+            parent = pending.pop()
+            rows = [parent.child(i) for i in range(parent.childCount())]
+            if not rows or rows[0].data(0, Qt.UserRole) is None: continue
+            pending.extend(row for row in rows if row.childCount())
+            if len(rows) < 2: continue
+            rows.sort(key=lambda row: row.manual_rank)
+            for i, row in enumerate(self.store.ordered(rows, lambda item: item.text(0), dates, self.store.tree_order)):
+                row.rank = i
+            parent.sortChildren(0, Qt.AscendingOrder)
+
     def run(self, operation):
         try: return operation()
         except (OSError, ValueError, KeyError, StopIteration) as error: self.w.error(str(error))
 
     def add_node(self, parent, title, data):
-        item = QTreeWidgetItem(parent, [title]); item.setData(0, Qt.ItemDataRole.UserRole, data)
+        item = PlaylistNode(parent, [title]); item.setData(0, Qt.ItemDataRole.UserRole, data)
+        if isinstance(parent, QTreeWidgetItem):
+            parent.next_rank = getattr(parent, 'next_rank', 0) + 1
+            item.manual_rank = item.rank = parent.next_rank
         if data:
             symbol='time' if data[0]=='temporary' else 'folder' if data[1] else 'list'
             item.setIcon(0,icon(symbol)); item.setData(0,SYMBOL_ROLE,symbol)
@@ -224,6 +347,7 @@ class PlaylistPanel(QWidget):
             for record in self.temporary:
                 item = self.add_node(temporary, record['name'], ('temporary', record['id']))
                 if current == ('temporary', record['id']): selection = item
+            self.sort_tree()
             for group in (followed,saved,temporary): group.setExpanded(expanded.get(group.text(0),group is followed))
             if selection:
                 selection.parent().setExpanded(True); self.tree.setCurrentItem(selection)
@@ -260,9 +384,12 @@ class PlaylistPanel(QWidget):
         self.file_footer.setVisible(editable)
         self.refresh_button.setEnabled(editable)
         self.add_button.setEnabled(editable); self.remove_button.setEnabled(editable)
-        self.files.setDragEnabled(bool(data)); self.files.setAcceptDrops(editable)
+        self.file_sort_button.setVisible(editable)
+        manual = editable and self.store.file_order[0] == 'manual'
+        self.files.setDragDropMode(QAbstractItemView.InternalMove if manual else QAbstractItemView.DragOnly)
+        self.files.setDragEnabled(bool(data)); self.files.setAcceptDrops(manual)
         paths = []
-        if editable: paths = self.store.files(*data)
+        if editable: paths = self.store.display_files(*data)
         elif data:
             record = next((r for r in self.temporary if r['id'] == data[1]), None)
             if record: paths = self.temporary_paths(record)
@@ -336,7 +463,7 @@ class PlaylistPanel(QWidget):
             return
         directories,files,expandable=result
         def apply():
-            self.store.scanned(identity, folder, files, refresh)
+            self.store.scanned(identity, folder, files, refresh, directories=directories)
             hidden={path_key(p) for p in self.store.entry(identity)['folders'][canonical(folder)].get('excluded_folders',())}
             visible=[directory for directory in directories if path_key(directory) not in hidden]
             existing = {item.child(i).data(0, Qt.ItemDataRole.UserRole): item.child(i) for i in range(item.childCount())}
@@ -352,6 +479,7 @@ class PlaylistPanel(QWidget):
                     while child.childCount(): child.takeChild(0)
                 elif not existing[(identity, directory)].childCount():
                     self.add_node(existing[(identity, directory)], '…', None)
+            self.sort_tree()
             if self.current == data: self.show_files()
         self.run(apply)
         if pending and self.current==data: self.double_clicked(item)
@@ -394,6 +522,30 @@ class PlaylistPanel(QWidget):
     def add_files(self):
         if not self.w.job: self.add_paths(self.choose_files())
 
+    def accepts_timeline_clip(self, point):
+        if self.w.job or not self.store or not self.current or self.current[0] == 'temporary' or self.current[1]:
+            return False
+        view = self.files.viewport()
+        return (view.isVisible() and view.isEnabled()
+                and self.window().childAt(self.window().mapFromGlobal(point)) is view)
+
+    def show_clip_target(self, active):
+        if active:
+            self.clip_border.setGeometry(self.files.viewport().rect())
+            self.clip_border.raise_()
+        self.clip_border.setVisible(active)
+
+    def append_timeline_spans(self, segments, spans):
+        from model import slice_segments
+        keys = dict.fromkeys(seg.media for start, end in spans
+                             for seg in slice_segments(segments, start, end) if seg.media is not None)
+        paths = (self.w.doc.media.get(key, {}).get('path') for key in keys)
+        existing = {path_key(p) for p in self.all_paths()}
+        additions = [p for p in paths if p and path_key(p) not in existing]
+        if additions:
+            self.add_paths(additions)
+            self.files.scrollToBottom()
+
     def drop_videos(self, paths, item=None):
         destination = item.data(0, Qt.UserRole) if item else self.current
         if destination and destination[0] != 'temporary':
@@ -417,7 +569,7 @@ class PlaylistPanel(QWidget):
     def reordered(self, *args):
         if self.rebuilding or not self.current or self.current[0] == 'temporary': return
         identity, folder = self.current
-        if self.w.job: self.show_files(); return
+        if self.w.job or self.store.file_order[0] != 'manual': self.show_files(); return
         self.run(lambda: self.store.set_files(identity, self.all_paths(), folder))
 
     def preserve_exclusions(self, item):
@@ -441,7 +593,7 @@ class PlaylistPanel(QWidget):
                 self.show_files()
             return
         def remove():
-            self.store.set_files(identity, [p for p in self.all_paths() if path_key(p) not in keys], folder, removed)
+            self.store.set_files(identity, [p for p in self.store.files(identity, folder) if path_key(p) not in keys], folder, removed)
             self.preserve_exclusions(self.tree.currentItem())
         self.run(remove)
         self.show_files()
@@ -465,7 +617,7 @@ class PlaylistPanel(QWidget):
         chosen = library_paths(self, tr('Retrouver la vidéo'), QFileDialog.FileMode.ExistingFile)
         if not chosen: return
         replacement = chosen[0]
-        identity, folder = self.current; previous = selected[0]; paths = self.all_paths()
+        identity, folder = self.current; previous = selected[0]; paths = self.store.files(identity, folder)
         def success(copied):
             self.run(lambda: self.store.set_files(identity, [copied[0] if p == previous else p for p in paths], folder, [previous]))
             if self.current == (identity, folder): self.show_files()
@@ -504,6 +656,8 @@ class PlaylistPanel(QWidget):
             else:
                 def apply():
                     self.store.rename(identity, name, folder); item.setText(0, name.strip())
+                    self.folder_label.setText(item.text(0)); self.folder_label.setToolTip(item.text(0))
+                    self.sort_tree()
                 self.run(apply)
 
     def remove_temporary(self):
@@ -571,14 +725,25 @@ class PlaylistPanel(QWidget):
             self.archive_current(); self.temporary.remove(record)
             w.install_doc(record['doc']); w.timeline.zoom = record['zoom']; w.timeline.view_start = record['start']
             w.sync_timeline_scroll(); self.current = None; self.rebuild(); return
-        paths = self.store.files(identity, folder)
+        paths = self.store.display_files(identity, folder)
         self.open_paths(paths)
+
+    def record_opened(self, source, paths):
+        if not source or source[0] == 'temporary': return
+        self.run(lambda: self.store.opened(*source, paths))
+        if self.store.tree_order[0] == 'opened':
+            self.sort_tree()
+            if source == self.current and self.tree.currentItem():
+                self.tree.scrollToItem(self.tree.currentItem())
+        if self.store.file_order[0] == 'opened' and source == self.current:
+            self.refresh_order()
 
     def open_paths(self, paths, autoplay=False):
         w = self.w
         if w.job: return
         if not paths: return
         self.file_error.hide()
+        source = self.current
         report_error = self.show_file_error if autoplay else w.error
         missing = [p for p in paths if not Path(p).is_file()]
         if missing:
@@ -593,8 +758,8 @@ class PlaylistPanel(QWidget):
             return doc
         def success(doc):
             self.archive_current(); w.install_doc(doc); w.timeline.reset_view(); w.viewer.reset_view()
+            self.record_opened(source, paths)
             if autoplay:
                 self.pending_playback = doc; self.play_timer.start()
-            else: self.rebuild()
         title = 'Préparation du média' if len(paths)==1 else 'Ouverture de la liste'
         w.begin_media_open(paths, title, prepare, success, report_error)

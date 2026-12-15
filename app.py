@@ -3,7 +3,7 @@ from __future__ import annotations
 import time as _startup_time
 _STARTUP=_startup_time.perf_counter()
 import sys
-VERSION='2.0.42'
+VERSION='2.0.48'
 if __name__=='__main__' and getattr(sys,'frozen',False) and not any(arg.startswith('--self-test') for arg in sys.argv):
     from pathlib import Path
     if sys.argv[1:2] in (['--prepare-user-update'],['--probe-user-update']):
@@ -128,7 +128,7 @@ QFrame#studioStage {background:#0c1116;border:0;}
 QFrame#studioRail,QFrame#studioRailTools {background:#151c23;border:0;}
 QFrame#studioRailRule,QFrame#studioDivider {background:#333f4c;border:0;}
 QFrame#studioTimeline {background:#161d25;border-bottom:1px solid #333f4c;border-top:1px solid #40505e;}
-QWidget#studioTransport {background:#1b232c;border:0;border-top:1px solid #333f4c;}
+QWidget#studioTransport {background:#11161d;border:0;}
 #studioTransport QWidget {background:transparent;}
 #studioTransport QFrame#studioDivider {background:#333f4c;}
 #studioTransport QFrame#studioLibraryContinuation {background:#171e26;border-right:1px solid #333f4c;}
@@ -212,9 +212,10 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         from scrub_audio import ScrubAudio
         self.scrub_audio=ScrubAudio(self)
         from audio_jobs import AudioJobs
+        self.waiting_for_audio=None
         self.audio_jobs=AudioJobs(self); self.audio_jobs.ready.connect(self.prepared_audio)
         self.audio_jobs.status.connect(self.audio_preparation_status)
-        self.audio_jobs.failed.connect(lambda message:self.error(tr('Préparation audio impossible.')+'\n'+message))
+        self.audio_jobs.failed.connect(lambda message:self.error(tr('Préparation audio impossible.')+'\n'+tr(message)))
         self.timer=QTimer(self); self.timer.setInterval(10); self.timer.setTimerType(Qt.TimerType.PreciseTimer); self.timer.timeout.connect(self.tick)
         self.exp_timer=QTimer(self); self.exp_timer.setSingleShot(True); self.exp_timer.setInterval(300); self.exp_timer.timeout.connect(self.commit_exposure)
         startup.checkpoint('audio and decoder initialization')
@@ -409,6 +410,10 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         return panel_menu(self)
 
     def apply_preferences(self,data):
+        import admin_mode
+        from preferences import saved_update_settings
+        if not admin_mode.allowed():
+            data = dict(data, **saved_update_settings())
         previous_language=getattr(self,'preferences',{}).get('language')
         previous=getattr(self,'preferences',{}).get('preview_quality','native')
         pin_changed = getattr(self,'preferences',{}).get('pin_read_bars',False) != data.get('pin_read_bars',False)
@@ -491,6 +496,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if getattr(self,'layout_editable',None)==enabled and self.edit_toolbar.titleBarWidget() is not None:
             return
         self.layout_editable=enabled
+        self.compact_transport.grip.set_editable(enabled)
         for dock in list(self.panel_widgets().values())+[self.library]:
             if not isinstance(dock,QDockWidget): continue
             dock.setFeatures((QDockWidget.DockWidgetFeature.DockWidgetClosable|QDockWidget.DockWidgetFeature.DockWidgetMovable|QDockWidget.DockWidgetFeature.DockWidgetFloatable) if enabled else QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
@@ -548,7 +554,11 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         for listing,tab,heading in ((self.playlist,'Lecture','Ordre de lecture'),(self.media_list,'Médias','Sources du montage')):
             page=QWidget(); page.setObjectName('studioPage')
             layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
-            _,count=panel_heading(panel_strip(layout),tr(heading))
+            header=panel_strip(layout)
+            _,count=panel_heading(header,tr(heading))
+            if listing is self.media_list:
+                from source_order import SourceOrder
+                self.media_sort=SourceOrder(self,listing,'media','Trier les médias',header)
             listing.setItemDelegate(SourceRows(listing,thumbnails=self.source_previews)); layout.addWidget(listing,1)
             listing.empty_hint=EmptyHint(listing,tr('Aucun média dans le montage.'))
             footer=panel_strip(layout,'footer')
@@ -576,6 +586,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.playlist.itemDoubleClicked.connect(self.play_list_item); self.media_list.itemDoubleClicked.connect(self.seek_media)
         from playlist_ui import PlaylistPanel
         self.playlists_panel=PlaylistPanel(self); tabs.addTab(self.playlists_panel,tr('Bibliothèque'))
+        self.timeline.playlist_panel=self.playlists_panel
         for listing in (self.playlist,self.media_list):
             listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection); listing.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu); listing.customContextMenuRequested.connect(lambda point,w=listing:self.library_context(w,point))
     def playback_reference_sources(self):
@@ -588,7 +599,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if sources: self.set_reference_sequence(sources,append=True)
 
     def selected_reference_sources(self):
-        return [self.doc.media[item.data(Qt.ItemDataRole.UserRole)] for item in self.media_list.selectedItems()
+        return [self.doc.media[item.data(Qt.ItemDataRole.UserRole)] for item in sorted(self.media_list.selectedItems(),key=self.media_list.row)
                 if item.data(Qt.ItemDataRole.UserRole) in self.doc.media and self.doc.media[item.data(Qt.ItemDataRole.UserRole)].get('has_video',True)]
 
     def add_selected_references(self):
@@ -660,7 +671,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
     def refresh_library(self):
         from library_style import icon,media_details,set_preview,TITLE_ROLE,DETAIL_ROLE,SYMBOL_ROLE,MEDIA_ROLE
         track=self.doc.active_track
-        signature=(self.doc.state.tracks,self.doc.active_track_id,self.doc.state.retained_sources)
+        signature=(self.doc.drawing_transfer_id,self.doc.state.tracks,self.doc.active_track_id,self.doc.state.retained_sources)
         if signature==self.library_signature: return
         self.library_signature=signature; self.playlist.clear(); self.media_list.clear(); at=0
         from model import slice_segments
@@ -680,14 +691,17 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             stamp=f'{millis//3600000:02}:{millis//60000%60:02}:{millis//1000%60:02}.{millis%1000:03}'
             item.setData(DETAIL_ROLE,stamp+' · '+f'{float(self.doc.fps):g} '+tr('i/s'))
             item.setToolTip(item.text()); self.playlist.addItem(item); at+=seg.length
+        from source_order import SourceItem
+        self.media_sort.begin_rows()
         keys=list(self.doc.state.source_keys)
         keys.sort(key=lambda key:not self.doc.media[key].get('has_video',True))
         for key in keys:
             media=self.doc.media[key]; details=media_details(media)
-            item=QListWidgetItem(icon('film' if media.get('has_video', True) else 'wave'),media['name']+('\n'+details if details else ''))
+            item=SourceItem(icon('film' if media.get('has_video', True) else 'wave'),media['name']+('\n'+details if details else ''))
             set_preview(item,media)
             item.setData(SYMBOL_ROLE,'film' if media.get('has_video',True) else 'wave')
-            item.setToolTip(media['path']); item.setData(Qt.ItemDataRole.UserRole,key); self.media_list.addItem(item)
+            item.setToolTip(media['path']); item.setData(Qt.ItemDataRole.UserRole,key); self.media_sort.register(item,media)
+        self.media_sort.apply()
         self.playlist_count.setText(str(self.playlist.count())); self.media_count.setText(str(self.media_list.count()))
     def play_list_item(self,item):
         a,b=item.data(Qt.ItemDataRole.UserRole); self.seek(a); self.select(a,b); self.toggle_play()
@@ -697,7 +711,10 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             for segments in (track.segments,track.audio):
                 at=0
                 for seg in segments:
-                    if seg.media==key: self.select_media_track(track.info.id); self.seek(at); return
+                    if seg.media==key:
+                        if self.doc.media[key].get('available') is not False:
+                            self.media_sort.opened(item)
+                        self.select_media_track(track.info.id); self.seek(at); return
                     at+=seg.length
     def remove_library_media(self):
         if self.job: return
@@ -837,7 +854,12 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.pause(); self.commit_exposure()
         existing=bool(self.doc.media); rate=self.doc.fps if existing else None
         quality=self.preferences.get('preview_quality','native')
-        def prepare(p,c): return prepare_batch(paths,rate,p,c,quality=quality,defer_audio=True)
+        initial_length=self.doc.state.length
+        def prepare(p,c):
+            items=prepare_batch(paths,rate,p,c,quality=quality,defer_audio=True)
+            if initial_length+sum(item['frames'] for item in items)>2147483647:
+                raise ValueError('Durée audio décodée incorrecte.')
+            return items
         def success(items):
             if not existing: self.doc=Document(Fraction(items[0]['fps']))
             self.doc.append_media(items); self.install_doc(self.doc)
@@ -968,7 +990,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.capture_dialog=None; dialog.deleteLater()
     def open_video(self):
         if self.job: return
-        paths,_=QFileDialog.getOpenFileNames(self,tr('Ouvrir des médias'),'',tr('Médias (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.mpg *.mpeg *.mts *.gif *.wav *.mp3);;Audio (*.wav *.mp3);;Tous les fichiers (*)'))
+        paths,_=QFileDialog.getOpenFileNames(self,tr('Ouvrir des médias'),'',tr('Médias (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.mpg *.mpeg *.mts *.gif *.wav *.mp3 *.flac *.aac *.m4a);;Audio (*.wav *.mp3 *.flac *.aac *.m4a);;Tous les fichiers (*)'))
         if paths: self.append_paths(paths)
     def open_path(self,path):
         if self.job: return
@@ -999,6 +1021,9 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.audio_jobs.set_media(doc.media.values())
     def audio_preparation_status(self,text):
         self.audio_progress.setText(text); self.audio_progress.setVisible(bool(text))
+        if self.waiting_for_audio and self.waiting_for_audio[1] not in self.audio_jobs.pending:
+            self.waiting_for_audio=None
+            self.play_btn.setSymbol('play')
     def prepared_audio(self,data):
         for key,media in self.doc.media.items():
             if media.get('audio')!=data['audio']: continue
@@ -1006,6 +1031,24 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             try: self.timeline.wave[key]=display_waveform(np.load(data['waveform'],allow_pickle=False))
             except (OSError,ValueError): logging.exception('Audio waveform unavailable: %s',data['path'])
         self.timeline.update()
+        if self.waiting_for_audio is not None:
+            state,path=self.waiting_for_audio
+            if path==data['audio']:
+                self.waiting_for_audio=None
+                self.play_btn.setSymbol('play')
+                if state is self.doc.state and not self.transport.running: self.toggle_play()
+    def prioritize_audio(self,frame):
+        if not self.audio_jobs.pending: return
+        from model import clip_at
+        for track in self.doc.state.tracks:
+            if not track.info.audio_enabled: continue
+            hit=clip_at(track.audio,frame)
+            if not hit or hit[2].muted: continue
+            source=self.doc.media.get(hit[2].media,{})
+            path=source.get('audio')
+            if source.get('has_video') is False and path in self.audio_jobs.pending:
+                self.audio_jobs.prefer(path)
+                return path
     def open_project(self,path=None):
         if self.job: return
         if not path:
@@ -1151,6 +1194,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if self.job: return
         self.pause(stop_scrub=not audition); self.play_completed=False; self.doc.state=replace(self.doc.state,position=max(0,min(int(index),self.doc.state.length)))
         self.refresh_position(); self.request_frame()
+        self.prioritize_audio(self.doc.state.position)
         if audition: self.scrub_audio.request(self.doc.state,self.doc.media,self.doc.fps,self.doc.state.position)
     def begin_scrub(self):
         st=self.doc.state
@@ -1355,6 +1399,9 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self._resume_after_scrub=False
         self.scrub_audio.stop()
         if self.editing_text() or self.job: return
+        if self.waiting_for_audio is not None:
+            self.pause()
+            return
         trace('Playback toggle frame=%d length=%d fps=%s mode=%s speed=%s running=%s held=%s',
               self.doc.state.position,self.doc.state.length,self.doc.fps,self.playback_mode,
               self.transport.speed,self.transport.running,self.transport.suspended)
@@ -1367,11 +1414,19 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             self.commit_exposure()
             if self.play_completed:
                 self.doc.state=replace(self.doc.state,position=(self.doc.state.selection or self.doc.state.loop_range or (0,0))[0]); self.play_completed=False
+            state=self.doc.state
+            a,b=state.selection or state.loop_range or (0,state.length)
+            path=self.prioritize_audio(state.position if a<=state.position<b else a)
+            if path:
+                self.waiting_for_audio=(state,path)
+                self.play_btn.setSymbol('pause')
+                return
             try:
                 self.transport.start(self.doc.state,self.doc.media,self.doc.fps,self.playback_mode,1); self.play_btn.setSymbol('pause'); self.timer.start(1)
                 if not self.transport.has_audio_device: self.notify('Aucune sortie audio compatible : lecture vidéo seule.')
             except Exception as e: self.pause(); self.error(str(e))
     def pause(self,*args,stop_scrub=True):
+        self.waiting_for_audio=None
         if stop_scrub: self.scrub_audio.stop()
         if self.transport.running:
             position,_,_=self.transport.clock(); self.doc.state=replace(self.doc.state,position=position)
@@ -1379,6 +1434,10 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if hasattr(self,'play_btn'): self.play_btn.setSymbol('play')
     def tick(self):
         if not self.transport.running: return
+        if error:=getattr(self.transport.device,'io_error',None):
+            self.pause()
+            self.error(error)
+            return
         frame,passnum,done=self.transport.clock()
         if not done: self.timer.start(self.transport.next_tick_ms)
         # Let the pending frame complete instead of invalidating every slow decode.

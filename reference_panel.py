@@ -40,8 +40,11 @@ class ReferenceQueueMixin:
         source_label=QLabel('B'); source_label.setToolTip(tr('Source B')); source_label.setBuddy(self.reference_combo)
         source_label.setAlignment(Qt.AlignCenter); source_label.setFixedWidth(18); header.addWidget(source_label)
         self.reference_combo.setAccessibleName(tr('Source B')); header.addWidget(self.reference_combo,1)
-        self.ref_caption,self.ref_count=panel_heading(panel_strip(layout,'heading'),tr('Ordre de comparaison'))
+        heading=panel_strip(layout,'heading')
+        self.ref_caption,self.ref_count=panel_heading(heading,tr('Ordre A/B'))
         self.reference_list=ReferenceList(); self.reference_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        from source_order import SourceOrder
+        self.reference_sort=SourceOrder(self,self.reference_list,'references','Trier les références',heading)
         self.reference_list.setItemDelegate(SourceRows(self.reference_list,ordered=True,thumbnails=self.source_previews))
         self.reference_list.empty_hint=EmptyHint(self.reference_list,tr('Ajoutez une référence pour comparer les images.'))
         self.reference_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -81,7 +84,7 @@ class ReferenceQueueMixin:
     def ref_button_state(self):
         rows={self.reference_list.row(item) for item in self.reference_list.selectedItems()}
         for step,button in zip((-1,1),self.ref_buttons):
-            button.setEnabled(any(0<=i+step<self.reference_list.count() and i+step not in rows for i in rows))
+            button.setEnabled(self.reference_sort.mode=='manual' and any(0<=i+step<self.reference_list.count() and i+step not in rows for i in rows))
 
     def sync_panel_source(self):
         identity=getattr(self,'reference_track_id',None)
@@ -89,6 +92,7 @@ class ReferenceQueueMixin:
         self.track_ref_readout.setVisible(bool(identity))
         self.refresh_track_reference(self.doc.state.position)
         self.ref_count.setVisible(not identity)
+        self.reference_sort.button.setVisible(not identity)
         for button in self.ref_buttons: button.setVisible(not bool(identity))
 
     def refresh_track_reference(self,frame):
@@ -117,9 +121,12 @@ class ReferenceQueueMixin:
         image=QImage(array.data,w,h,array.strides[0],QImage.Format.Format_RGB888)
         small=QPixmap.fromImage(image.scaled(56,36,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
         self.ref_thumbnails[key]=QIcon(small)
-        for i,media in enumerate(self.reference_entries()):
-            if media['id']==key and self.reference_list.item(i):
-                self.reference_list.item(i).setIcon(self.ref_thumbnails[key]); self.reference_list.item(i).setData(POSTER_ROLE,True)
+        entries=self.reference_entries()
+        for row in range(self.reference_list.count()):
+            item=self.reference_list.item(row)
+            index=item.data(Qt.UserRole)
+            if index<len(entries) and entries[index]['id']==key:
+                item.setIcon(self.ref_thumbnails[key]); item.setData(POSTER_ROLE,True)
 
     def reference_entries(self):
         pool={**self.doc.media,**self.reference_sources}
@@ -131,17 +138,20 @@ class ReferenceQueueMixin:
         self.refresh_reference_queue()
 
     def refresh_reference_queue(self):
+        from source_order import SourceItem
+        self.reference_sort.begin_rows()
         with QSignalBlocker(self.reference_list):
             self.reference_list.clear()
             for index,media in enumerate(self.reference_entries()):
                 name=media['name']+(tr(' · indisponible') if media.get('available') is False else '')
                 details=media_details(media)
-                item=QListWidgetItem(self.ref_thumbnails.get(media['id'],icon('film')),f'{index+1}. {name}'+('\n'+details if details else '')); item.setData(Qt.ItemDataRole.UserRole,index)
+                item=SourceItem(self.ref_thumbnails.get(media['id'],icon('film')),f'{index+1}. {name}'+('\n'+details if details else '')); item.setData(Qt.ItemDataRole.UserRole,index)
                 item.setData(TITLE_ROLE,name); item.setData(DETAIL_ROLE,f'{index+1} · {details}' if details else str(index+1))
                 item.setData(POSTER_ROLE,media['id'] in self.ref_thumbnails)
                 set_preview(item,media)
                 item.setToolTip(media['path']); item.setFlags(item.flags()&~Qt.ItemFlag.ItemIsDropEnabled)
-                self.reference_list.addItem(item)
+                self.reference_sort.register(item,media)
+            self.reference_sort.apply()
         self.ref_count.setText(str(self.reference_list.count())); self.ref_button_state()
         self.ref_thumbnails={k:v for k,v in self.ref_thumbnails.items() if k in self.reference_order}
 
@@ -159,6 +169,7 @@ class ReferenceQueueMixin:
         self.refresh()
 
     def reference_reordered(self):
+        if self.reference_sort.mode!='manual': return
         old=self.reference_entries()
         order=[self.reference_list.item(row).data(Qt.ItemDataRole.UserRole) for row in range(self.reference_list.count())]
         self.set_reference_sequence([old[index] for index in order])
@@ -168,6 +179,7 @@ class ReferenceQueueMixin:
         if selected: self.set_reference_sequence([media for index,media in enumerate(self.reference_entries()) if index not in selected])
 
     def move_reference_items(self,step):
+        if self.reference_sort.mode!='manual': return
         selected={self.reference_list.row(item) for item in self.reference_list.selectedItems()}
         entries=self.reference_entries(); order=list(range(len(entries)))
         for row in sorted(selected,reverse=step>0):
@@ -182,11 +194,14 @@ class ReferenceQueueMixin:
         if item and not item.isSelected(): self.reference_list.setCurrentItem(item)
         menu=QMenu(self.reference_list); menu.addAction(tr('Ajouter des références…'),self.open_reference)
         if self.reference_list.selectedItems():
-            menu.addSeparator(); menu.addAction(tr('Monter'),lambda:self.move_reference_items(-1)); menu.addAction(tr('Descendre'),lambda:self.move_reference_items(1))
+            if self.reference_sort.mode=='manual':
+                menu.addSeparator(); menu.addAction(tr('Monter'),lambda:self.move_reference_items(-1)); menu.addAction(tr('Descendre'),lambda:self.move_reference_items(1))
             menu.addSeparator(); menu.addAction(tr('Supprimer'),self.remove_reference_items)
         menu.exec(self.reference_list.mapToGlobal(point)); menu.deleteLater()
 
     def seek_reference(self,item):
         index=item.data(Qt.ItemDataRole.UserRole)
+        if self.reference_entries()[index].get('available') is not False:
+            self.reference_sort.opened(item)
         seconds=self.reference_index.ends[index-1] if index else Fraction(0)
         self.seek(max(0,min(self.doc.state.length-1,round(seconds*self.doc.fps)-self.compare_offset.value())))

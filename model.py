@@ -6,6 +6,7 @@ from fractions import Fraction
 from functools import cached_property
 from bisect import bisect_left,bisect_right
 import json
+import re
 import uuid
 from pathlib import Path
 from track_edits import selected_tracks
@@ -18,11 +19,23 @@ CHANNELS = 2
 SAMPLE_BYTES = 4
 MAX_MEDIA_TRACKS = 5
 
+# Accept a direct version link, never credentials, tracking parameters or an arbitrary redirect.
+_FLOW_LINK = re.compile(
+    r'(?i:https://((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}))'
+    r'/detail/Version/[1-9][0-9]{0,18}/?', re.ASCII)
+
+
+def valid_flow_link(value):
+    match = isinstance(value, str) and len(value) <= 320 and _FLOW_LINK.fullmatch(value)
+    return bool(match and len(match.group(1)) <= 253)
+
+
 def project_fields(items):
     # Older project readers reject unknown Segment fields even when they are false.
-    return {key:value for key,value in items if key not in ('reversed','warp','retained_sources','extra_tracks') or value}
+    return {key:value for key,value in items if key not in ('reversed','warp','flow_link','retained_sources','extra_tracks') or value}
 
 def project_version(state,media,review,*,all_media=False):
+    if any(seg.flow_link for track in state.tracks for seg in track.segments): return 25
     if state.extra_tracks: return 24
     segments=state.all_segments
     if any(s.warp for s in segments): return 23
@@ -55,8 +68,11 @@ class Segment:
     rotation: float = 0.
     reversed: bool = False
     warp: tuple = ()
+    flow_link: str = ''
     def __post_init__(self):
         import math
+        if self.flow_link != '' and (self.media is None or not valid_flow_link(self.flow_link)):
+            raise ValueError('Lien Flow invalide.')
         if self.warp != ():
             from time_warp import points
             if self.media is None: raise ValueError('Courbe temporelle invalide.')
@@ -238,7 +254,7 @@ def compact(segments):
             out[-1] = Segment(None,0,out[-1].length+seg.length)
         elif (out and not seg.cut_before and out[-1].media==seg.media and out[-1].reversed==seg.reversed
               and out[-1].source_frame(out[-1].length)==seg.source_frame(0)
-              and out[-1].muted==seg.muted and out[-1].crop==seg.crop and out[-1].warp==seg.warp
+              and out[-1].muted==seg.muted and out[-1].crop==seg.crop and out[-1].warp==seg.warp and out[-1].flow_link==seg.flow_link
               and out[-1].placement==seg.placement and out[-1].rotation==seg.rotation):
             out[-1] = replace(out[-1], start=min(out[-1].start,seg.start),end=max(out[-1].end,seg.end))
         else: out.append(seg)
@@ -775,6 +791,23 @@ class Document:
             return tuple(out)
         return self.commit('Scinder',replace(self.state,segments=split(self.state.segments) if track!='audio' else self.state.segments,audio_segments=split(self.state.audio) if track!='video' else self.state.audio))
 
+    def set_clip_flow_link(self, track_id, frame, link):
+        tracks = list(self.state.tracks)
+        for i, track in enumerate(tracks):
+            if track.info.id != track_id:
+                continue
+            hit = clip_at(track.segments, frame)
+            if not hit or hit[2].media is None or hit[2].flow_link == link:
+                return False
+            index, _, clip = hit
+            segments = list(track.segments)
+            segments[index] = replace(clip, flow_link=link)
+            # Implicit audio must not retain a stale link after a later video edit.
+            tracks[i] = replace(track, segments=tuple(segments), audio_segments=track.audio)
+            return self.commit('Flow Production Tracking', with_tracks(self.state, tracks),
+                               preserve_clip_selection=True)
+        return False
+
     def reverse_clip(self,track_id,lane,frame,linked=True):
         if lane not in ('video','audio'): return False
         tracks=list(self.state.tracks)
@@ -1000,7 +1033,7 @@ class Document:
 
     @classmethod
     def from_data(cls, data, project_path=None, *, legacy_session=False):
-        if data.get('format') != 'cadence-studio' or data.get('version') not in range(1,25):
+        if data.get('format') != 'cadence-studio' or data.get('version') not in range(1,26):
             raise ValueError('Ce fichier n’est pas un projet Cadence compatible.')
         doc = cls(Fraction(data['fps']))
         identity=data.get('drawing_transfer_id')
@@ -1051,7 +1084,13 @@ class Document:
             if not -10<=track.exposure<=10: raise ValueError('Exposition invalide.')
             if data['version']<22 and track.audio_length!=track.video_length:
                 raise ValueError('Durées audio et vidéo incohérentes.')
+            if track.audio_segments is None and any(seg.flow_link for seg in track.segments):
+                track = replace(track, audio_segments=tuple(replace(seg, flow_link='') for seg in track.segments))
             tracks.append(track)
+        has_links = any(seg.flow_link for track in tracks for seg in track.segments)
+        if has_links != (data['version'] == 25) or any(
+                seg.flow_link for track in tracks for seg in (track.audio_segments or ())):
+            raise ValueError('Lien Flow incompatible avec le projet.')
         state=with_tracks(State(),tracks)
         # 2.0.17 wrote valid curves with an older version only in automatic session snapshots.
         supports_warp = data['version'] >= 23 or (legacy_session and 11 <= data['version'] <= 22)
@@ -1136,27 +1175,44 @@ class Document:
 
 class TimelinePCM:
     """Exact global sample boundaries; rescale sub-sample rounding at each edit."""
+    MAX_OPEN = 4
+
     def __init__(self, segments, media, fps):
+        from threading import Lock
         import numpy as np
         self.np = np
         self.fps = fps
-        self.maps = {}
+        self._files = {}
+        self._lock = Lock()
+        self._closed = False
         self.regions = []
         at = 0
         for seg in segments:
             if seg.media is None or seg.muted:
                 at+=seg.length
                 continue
-            if seg.media not in self.maps:
-                path = media[seg.media]['audio']
-                self.maps[seg.media] = np.memmap(path,dtype='<i2',mode='r').reshape(-1,2)
             a,b = sample_at(at,fps),sample_at(at+seg.length,fps)
             sa,sb = sample_at(seg.start,fps),sample_at(seg.end,fps)
-            self.regions.append((a,b,seg.media,sa,sb,seg.reversed))
+            self.regions.append((a,b,media[seg.media]['audio'],sa,sb,seg.reversed))
             at += seg.length
         self.samples = sample_at(at,fps)
         self.starts = tuple(region[0] for region in self.regions)
         self.ends = tuple(region[1] for region in self.regions)
+
+    def _read_samples(self,path,first,count):
+        # A decoder may still be filling the sparse PCM. Never read ahead into
+        # its silent suffix, or map entire files for tracks with hundreds of clips.
+        with self._lock:
+            if self._closed:
+                return b''
+            stream = self._files.pop(path,None)
+            if stream is None:
+                if len(self._files) >= self.MAX_OPEN:
+                    self._files.pop(next(iter(self._files))).close()
+                stream = open(path,'rb',buffering=0)
+            self._files[path] = stream
+            stream.seek(first*SAMPLE_BYTES)
+            return stream.read(count*SAMPLE_BYTES)
 
     def read(self,start,count):
         np = self.np
@@ -1164,20 +1220,37 @@ class TimelinePCM:
         out = np.zeros((count,2),dtype='<i2')
         first=bisect_right(self.ends,start); last=bisect_left(self.starts,start+count)
         for index in range(first,last):
-            a,b,key,sa,sb,backwards=self.regions[index]
+            a,b,path,sa,sb,backwards=self.regions[index]
             l,r = max(a,start),min(b,start+count)
             if r <= l: continue
-            # Source/destination spans differ by at most one rounding sample.
-            position=np.arange(l,r,dtype=np.int64)
-            offset=b-1-position if backwards else position-a
-            indices = sa + offset*(sb-sa)//max(1,b-a)
-            data = self.maps[key]
-            valid = (indices >= 0) & (indices < len(data))
-            out[l-start:r-start][valid] = data[indices[valid]]
+            target = out[l-start:r-start]
+            if backwards: target=target[::-1]
+            offset = b-r if backwards else l-a
+            # Spans differ by at most one rounding sample. floor(i*(n±1)/n)
+            # is i for +1 and max(0,i-1) for -1. Avoid overflow on long clips.
+            shorter = sb-sa < b-a
+            first = sa + (offset-1 if shorter and offset else offset)
+            repeat = shorter and offset==0
+            if first<0:
+                target=target[-first+int(repeat):]
+                first=0
+                repeat=False
+            if not len(target): continue
+            needed = max(1,len(target)-int(repeat))
+            raw = self._read_samples(path,first,needed)
+            frames = len(raw)//SAMPLE_BYTES
+            if not frames: continue
+            data = np.frombuffer(raw,'<i2',frames*CHANNELS).reshape(-1,CHANNELS)
+            if repeat:
+                target[0]=data[0]
+                target=target[1:]
+            copied = min(frames,len(target))
+            target[:copied]=data[:copied]
         return out.tobytes()
 
     def close(self):
-        for data in self.maps.values():
-            mmap = getattr(data,'_mmap',None)
-            if mmap: mmap.close()
-        self.maps.clear()
+        with self._lock:
+            self._closed = True
+            for stream in self._files.values():
+                stream.close()
+            self._files.clear()

@@ -80,6 +80,9 @@ def retranslate(window, wanted):
     count=panel.files.count()
     panel.folder_count.setText(f"{count} {ui_text.tr('fichier' if count==1 else 'fichiers')}")
     # Rebuild duration, unit and availability labels, preserving row focus and selection.
+    panel.update_sort_buttons()
+    window.media_sort.update_button()
+    window.reference_sort.update_button()
     lists=(window.playlist,window.media_list,window.reference_list)
     selections=[([view.row(item) for item in view.selectedItems()],view.currentRow(),
                  view.verticalScrollBar().value()) for view in lists]

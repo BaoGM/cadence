@@ -21,6 +21,7 @@ def report(**changes):
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
+    monkeypatch.setattr(ticket.admin_mode, 'allowed', lambda: True)
     def forbidden(*args, **kwargs):
         pytest.fail('A network connection was attempted')
     monkeypatch.setattr(ticket.http.client, 'HTTPSConnection', forbidden)
@@ -153,7 +154,8 @@ def test_delivery_saves_before_network_no_blind_retry(tmp_path, monkeypatch, mod
         return 201, PUBLIC
 
     monkeypatch.setattr(ticket, '_request', request)
-    job = Delivery(tmp_path, report(), [secret_path], mode != 'local', None)
+    data = report()
+    job = Delivery(tmp_path, data, [secret_path], data if mode != 'local' else None, None)
     job.run()
     assert job.code == code
     assert (job.folder/'Ticket.txt').exists()
@@ -162,7 +164,7 @@ def test_delivery_saves_before_network_no_blind_retry(tmp_path, monkeypatch, mod
 
 
 def test_no_send_after_local_failure(tmp_path):
-    job = Delivery(tmp_path, report(), [tmp_path/'missing.png'], True, None)
+    job = Delivery(tmp_path, report(), [tmp_path/'missing.png'], report(), None)
     job.run()
     assert job.folder is None and job.code == 'write'
 
@@ -211,6 +213,12 @@ def test_dialog_private_send_waits_for_local_copy(application, monkeypatch, tmp_
     dialog.show()
     application.processEvents()
     assert not calls
+    from support_dialog import GitHubPreview
+    def confirm(preview):
+        assert not preview.include.isChecked()
+        preview.accept()
+        return preview.result()
+    monkeypatch.setattr(GitHubPreview, 'exec', confirm)
     dialog.send.click()
     job = dialog.job
     assert job is not None

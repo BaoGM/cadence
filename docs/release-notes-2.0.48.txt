@@ -1,0 +1,23 @@
+Cadence 2.0.48 — Windows
+
+Français
+
+- Dans Affichage > Modifier la disposition des panneaux, faites glisser la poignée horizontale au-dessus des commandes de lecture pour ajuster leur taille. Les icônes suivent la hauteur du panneau. La poignée disparaît et la taille est verrouillée à la sortie du mode Disposition.
+- Triez séparément les dossiers et listes, les fichiers de la bibliothèque, les médias et les références par nom, date d’ajout ou dernière ouverture.
+- Maintenez Alt et faites glisser un clip de la timeline dans une liste enregistrée ouverte pour y ajouter sa vidéo.
+- L’import de lots audio est plus rapide. Cadence distingue les pochettes des vidéos dans les fichiers audio et gère mieux les longues pistes FLAC, M4A et AAC.
+- Correction des erreurs liées aux favoris lors de l’ouverture des sélecteurs de fichiers, notamment depuis Références.
+- Associez un lien Flow Production Tracking à un clip et ouvrez-le à la demande dans votre navigateur, sans clé API.
+- Support propose un onglet Suggestion. Tout le monde peut créer un ticket local. L’envoi à GitHub demande les droits administrateur et un aperçu modifiable. Aucun fichier joint n’est envoyé. Le texte des journaux est facultatif.
+- Les mises à jour automatiques et les versions de test sont proposées par défaut. Seul un administrateur Windows peut modifier ces deux réglages.
+
+English
+
+- In panel layout mode, drag the horizontal handle above the playback controls to resize the panel and its icons. Leaving layout mode hides the handle and locks the size.
+- Sort folders and lists, library files, media and references independently by name, date added or last opened.
+- Hold Alt and drag a timeline clip into an open saved playlist to add its video.
+- Faster batch audio import, better handling of long FLAC, M4A and AAC tracks, and improved recognition of embedded album artwork.
+- Fixed errors involving favorites in file dialogs, including the References panel.
+- Add a Flow Production Tracking link to a clip and open it in your browser on demand. No API key is required.
+- Support now includes a Suggestion tab. Everyone can save tickets locally. Sending to GitHub requires Windows administrator rights and an editable preview. Files stay local and including log text is optional.
+- Automatic update checks and preview releases are enabled by default. Only Windows administrators can change these settings.

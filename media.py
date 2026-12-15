@@ -58,11 +58,14 @@ def run_ffmpeg(args, progress=None, cancel=None, duration=0):
 
 def probe(path):
     with open_local_media(str(path)) as container:
-        if not container.streams.video or (Path(path).suffix.lower() in ('.wav','.mp3') and container.streams.audio):
+        # Album art has a nominal video rate (often 90,000 fps), not a timeline.
+        covers_only=all(v.disposition & type(v.disposition).attached_pic for v in container.streams.video)
+        if covers_only or (Path(path).suffix.lower() in ('.wav','.mp3','.flac','.aac','.m4a') and container.streams.audio):
             if not container.streams.audio: raise ValueError('Ce média ne contient aucune piste audio ou vidéo.')
             a=container.streams.audio[0]
-            duration=float(a.duration*a.time_base) if a.duration else float(container.duration or 0)/1e6
-            return dict(fps='24',width=1280,height=720,duration=duration,video_start=0,has_audio=True,has_video=False,hdr=False,frames=0,codec=a.codec_context.name,container=container.format.name)
+            span=Fraction(a.time_base)*a.duration if a.duration and a.time_base else None
+            duration=float(span) if span else float(container.duration or 0)/1e6
+            return dict(fps='24',width=1280,height=720,duration=duration,audio_span=span,video_start=0,has_audio=True,has_video=False,hdr=False,frames=0,codec=a.codec_context.name,container=container.format.name)
         v = container.streams.video[0]
         fps = Fraction(v.average_rate or v.guessed_rate or 24).limit_denominator(1001000)
         if not 1 <= fps <= 240 and v.codec_context.name=='gif':
@@ -80,17 +83,51 @@ def probe(path):
 
 
 def waveform_peaks(path,points=6000,cancel=None):
-    """Peak envelope, bounded memory; includes both stereo channels and every sample."""
-    if not Path(path).stat().st_size: return np.zeros(1,np.float32)
-    data=np.memmap(path,dtype='<i2',mode='r')
-    try:
-        step=max(1,(len(data)+points-1)//points)
-        peaks=np.zeros((len(data)+step-1)//step,np.float32)
-        for i,start in enumerate(range(0,len(data),step)):
-            if i%64==0 and cancel and cancel.is_set(): raise Cancelled()
-            peaks[i]=np.abs(data[start:start+step].astype(np.int32)).max()/32768
-        return peaks
-    finally: data._mmap.close()
+    """Read bounded blocks, preserving the original stereo peak bins."""
+    size=Path(path).stat().st_size
+    if not size: return np.zeros(1,np.float32)
+    if size%2: raise ValueError('Durée audio décodée incorrecte.')
+    length=size//2
+    step=max(1,(length+points-1)//points)
+    peaks=np.zeros((length+step-1)//step,np.float32)
+    # A bin can itself exceed a block on a very long track.
+    block=524288
+    with open(path,'rb') as stream:
+        for start in range(0,length,block):
+            if cancel and cancel.is_set(): raise Cancelled()
+            count=min(block,length-start)
+            raw=stream.read(count*2)
+            if len(raw)!=count*2: raise OSError('Durée audio décodée incorrecte.')
+            values=np.frombuffer(raw,dtype='<i2').astype(np.int32)
+            np.abs(values,out=values)
+            first=start//step
+            offsets=np.arange(first*step-start,count,step,dtype=np.intp)
+            offsets[0]=0
+            maxima=np.maximum.reduceat(values,offsets)
+            target=peaks[first:first+len(maxima)]
+            np.maximum(target,maxima,out=target)
+    peaks/=32768
+    return peaks
+
+
+def audio_frames(source,info,fps,cancel):
+    """Only trust sample counts, never the bit rate estimate of raw ADTS."""
+    import math
+    span=info.get('audio_span')
+    if info['container']=='aac' or (not span and info['container']=='flac'):
+        with open_local_media(str(source)) as container:
+            stream=container.streams.audio[0]
+            ticks=0
+            for packet in container.demux(stream):
+                if cancel and cancel.is_set(): raise Cancelled()
+                if not packet.size: continue
+                if not packet.duration or packet.duration<0: return 0
+                ticks+=packet.duration
+            span=Fraction(stream.time_base)*ticks
+    if not span or span<=0: return 0
+    frames=math.ceil(math.ceil(span*RATE)*fps/RATE)
+    if frames>2147483647: raise ValueError('Durée audio décodée incorrecte.')
+    return frames
 
 def ensure_waveform(data,cancel=None):
     path=Path(data['audio']).with_name('waveform-v1.npy')
@@ -200,6 +237,18 @@ def prepare_media(path, fps=None, progress=None, cancel=None, quality='native',c
     proxy = root/'preview.avi'
     audio = root/'audio.s16'
     if info.get('has_video') is False:
+        if defer_audio and not cadence and source.suffix.lower() in ('.flac','.aac','.m4a','.wav','.mp3'):
+            frames=audio_frames(source,info,fps,cancel)
+            if frames:
+                from audio_prepare import create_audio_file
+                create_audio_file(audio,sample_at(frames,fps)*4)
+                data=dict(id=key,path=str(source),name=source.name,size=stat.st_size,mtime_ns=stat.st_mtime_ns,
+                          fps=str(fps),original_fps=str(fps),frames=frames,width=1280,height=720,
+                          proxy_width=1280,proxy_height=720,proxy=str(source),audio=str(audio),
+                          has_audio=True,has_video=False,preview_quality=quality,audio_pending=True)
+                write_manifest(data)
+                progress(1,'Média prêt')
+                return data
         effect=audio_filter(cadence)
         run_ffmpeg(['-i',str(source),'-map','0:a:0','-vn',*(['-af','aresample=48000'+effect] if effect else []),'-ar',str(RATE),'-ac','2','-c:a','pcm_s16le','-f','s16le',str(audio)],lambda p,m:progress(p*.95,'Préparation de l’audio'),cancel,duration)
         import math
@@ -682,25 +731,42 @@ def prepare_batch(paths,fps=None,progress=None,cancel=None,quality='native',defe
     from concurrent.futures import ThreadPoolExecutor, as_completed
     cancel=cancel or threading.Event(); progress=progress or (lambda p,m:None)
     if not paths: return []
-    rate=Fraction(fps or probe(paths[0])['fps']); fractions=[0.0]*len(paths); lock=threading.Lock(); last=[0.0]
-    def report(index,value,message):
-        with lock:
-            fractions[index]=max(fractions[index],value); now=time.monotonic()
-            if now-last[0]>.12 or all(v>=1 for v in fractions):
-                last[0]=now; progress(sum(fractions)/len(paths),f'{sum(v>=1 for v in fractions)}/{len(paths)} médias · {message}')
-    # Deduplicate paths to avoid simultaneous writers into one media cache.
-    unique=list(dict.fromkeys(str(Path(p).resolve()) for p in paths)); results={}
-    def work(path):
-        indices=[i for i,p in enumerate(paths) if str(Path(p).resolve())==path]
-        def update(value,message):
-            for i in indices: report(i,value,message)
+    started=time.perf_counter()
+    # Resolve each entry only once, including aliases on case-insensitive file systems.
+    groups={}
+    for index,path in enumerate(paths):
         if cancel.is_set(): raise Cancelled()
-        return prepare_media(path,rate,update,cancel,quality=quality,defer_audio=defer_audio)
-    with ThreadPoolExecutor(max_workers=min(2,len(unique))) as pool:
-        futures={pool.submit(work,p):p for p in unique}
+        groups.setdefault(Path(path).resolve(),[]).append(index)
+    rate=Fraction(fps or probe(next(iter(groups)))['fps'])
+    lock=threading.Lock()
+    completed=0; total=0.; last=0.
+    results=[None]*len(paths)
+    def work(path):
+        indices=groups[path]
+        previous=0.
+        def update(value,message):
+            nonlocal previous,completed,total,last
+            with lock:
+                value=min(1.,max(previous,value))
+                total+=(value-previous)*len(indices)
+                if value==1. and previous<1.: completed+=len(indices)
+                previous=value
+                now=time.monotonic()
+                if now-last>.12 or completed==len(paths):
+                    last=now
+                    progress(1. if completed==len(paths) else min(total/len(paths),1.),f'{completed}/{len(paths)} médias · {message}')
+        if cancel.is_set(): raise Cancelled()
+        return prepare_media(str(path),rate,update,cancel,quality=quality,defer_audio=defer_audio)
+    with ThreadPoolExecutor(max_workers=min(2,len(groups))) as pool:
+        futures={pool.submit(work,p):p for p in groups}
         try:
-            for f in as_completed(futures): results[futures[f]]=f.result()
+            for future in as_completed(futures):
+                item=future.result()
+                for index in groups[futures[future]]: results[index]=item
         except Exception:
             cancel.set()
+            for future in futures: future.cancel()
             raise
-    return [results[str(Path(p).resolve())] for p in paths]
+    logging.info('Media batch ready files=%d unique=%d pending=%d elapsed=%.3fs',
+                 len(paths),len(groups),sum(bool(item.get('audio_pending')) for item in results),time.perf_counter()-started)
+    return results

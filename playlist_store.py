@@ -5,6 +5,8 @@ import os
 import stat
 from pathlib import Path
 import uuid
+import time
+import unicodedata
 
 from preferences import preference_path
 from project_io import read_object, write_json_chunks
@@ -31,6 +33,36 @@ def unique_paths(paths):
         if key not in seen:
             seen.add(key); result.append(path)
     return result
+
+
+SORT_MODES = ('manual', 'name', 'added', 'opened')
+
+
+def timestamp():
+    return time.time_ns() // 1_000_000
+
+
+def valid_date(value):
+    return value if type(value) is int and 0 < value < 253402300800000 else 0
+
+
+def file_dates(record):
+    # Dates follow the stored manual order, so large libraries need no second copy of each path.
+    dates = record.get('file_dates')
+    if not isinstance(dates, list) or len(dates) != len(record['files']):
+        return [[0, 0] for _ in record['files']]
+    return [[valid_date(row[0]), valid_date(row[1])] if isinstance(row, list) and len(row) == 2
+            else [0, 0] for row in dates]
+
+
+def replace_files(record, paths, now):
+    previous = {path_key(p): pair for p, pair in zip(record['files'], file_dates(record))}
+    record['file_dates'] = [previous.get(path_key(p), [now, 0]) for p in paths]
+    record['files'] = paths
+
+
+def name_key(name):
+    return ''.join(c for c in unicodedata.normalize('NFD', name.casefold()) if not unicodedata.combining(c))
 
 
 def scan_folder(path,*,skip_junctions=False):
@@ -83,6 +115,7 @@ class PlaylistStore:
     def __init__(self, path=None):
         self.path = Path(path) if path else preference_path().with_name('playlists.json')
         self.entries = []
+        self.file_order = self.tree_order = ('manual', False)
         if self.path.exists():
             data = read_object(self.path, LIBRARY_BYTES, LIBRARY_LIMIT_ERROR)
             if data.get('format') != 'cadence-playlists' or data.get('version') != 1:
@@ -105,28 +138,62 @@ class PlaylistStore:
                         self.validate_paths(record.get('files')); self.validate_paths(record.get('excluded'))
                         self.validate_paths(record.get('excluded_folders',[]))
             self.entries = entries
+            # 2.0.44 used one sort for both views. Keep its fields for the file order.
+            if data.get('sort_mode') in SORT_MODES:
+                self.file_order = data['sort_mode'], data['sort_mode'] != 'manual' and data.get('descending') is True
+            if data.get('tree_sort_mode') in SORT_MODES:
+                self.tree_order = data['tree_sort_mode'], data['tree_sort_mode'] != 'manual' and data.get('tree_descending') is True
+            else:
+                self.tree_order = self.file_order
 
     @staticmethod
     def validate_paths(values):
         if not isinstance(values, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in values):
             raise ValueError('Chemins de vidéos invalides.')
 
-    def commit(self, entries):
+    def commit(self, entries, *, file_order=None, tree_order=None):
         if len(entries) > MAX_ENTRIES:
             raise ValueError(LIBRARY_LIMIT_ERROR)
-        payload = dict(format='cadence-playlists', version=1, entries=entries)
+        file_order = file_order or self.file_order
+        tree_order = tree_order or self.tree_order
+        payload = dict(format='cadence-playlists', version=1, entries=entries,
+                       sort_mode=file_order[0], descending=file_order[1],
+                       tree_sort_mode=tree_order[0], tree_descending=tree_order[1])
         chunks = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).iterencode(payload)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_json_chunks(self.path, chunks, LIBRARY_BYTES, LIBRARY_LIMIT_ERROR)
         self.entries = entries
+        self.file_order, self.tree_order = file_order, tree_order
+
+    def set_sort(self, mode, descending=False, *, tree=False):
+        if mode not in SORT_MODES: raise ValueError(mode)
+        order = mode, mode != 'manual' and bool(descending)
+        if tree: self.commit(self.entries, tree_order=order)
+        else: self.commit(self.entries, file_order=order)
+
+    @staticmethod
+    def ordered(rows, label, date, order):
+        mode, descending = order
+        if mode == 'manual':
+            return rows
+        if mode == 'name':
+            return sorted(rows, key=lambda row: name_key(label(row)), reverse=descending)
+        # Unknown legacy dates and items never opened always follow the dated rows.
+        def key(row):
+            stamp = valid_date(date(row, mode))
+            return not stamp, -stamp if descending else stamp
+        return sorted(rows, key=key)
 
     def entry(self, identity):
         return next(item for item in self.entries if item['id'] == identity)
 
     def create(self, name, paths=(), root=None):
         entry = dict(id=uuid.uuid4().hex, name=name.strip() or 'Liste', kind='folder' if root else 'list')
+        entry['added'] = timestamp()
         if root: entry.update(root=canonical(root), folders={})
-        else: entry['files'] = unique_paths(paths)
+        else:
+            entry['files'] = unique_paths(paths)
+            entry['file_dates'] = [[entry['added'], 0] for _ in entry['files']]
         self.commit(self.entries + [entry])
         return entry['id']
 
@@ -173,23 +240,52 @@ class PlaylistStore:
         if item['kind'] == 'list': return list(item['files'])
         return list(item['folders'].get(canonical(folder or item['root']), {}).get('files', []))
 
-    def scanned(self, identity, folder, files, refresh=False):
+    def display_files(self, identity, folder=None):
+        entry = self.entry(identity)
+        record = entry if entry['kind'] == 'list' else entry['folders'].get(canonical(folder or entry['root']), {})
+        paths = record.get('files', [])
+        if not paths or self.file_order[0] == 'manual':
+            return list(paths)
+        dates = file_dates(record) if self.file_order[0] != 'name' else []
+        indices = self.ordered(range(len(paths)), lambda i: Path(paths[i]).name,
+                               lambda i, mode: dates[i][0 if mode == 'added' else 1], self.file_order)
+        return [paths[i] for i in indices]
+
+    def opened(self, identity, folder, paths):
+        keys = {path_key(p) for p in paths}
+        now = timestamp()
+        def mark(entry):
+            record = entry if entry['kind'] == 'list' else entry['folders'][canonical(folder or entry['root'])]
+            dates = file_dates(record)
+            for path, pair in zip(record['files'], dates):
+                if path_key(path) in keys: pair[1] = now
+            record['file_dates'] = dates
+            record['opened'] = entry['opened'] = now
+        self.update(identity, mark)
+
+    def scanned(self, identity, folder, files, refresh=False, *, directories=()):
         folder = canonical(folder)
         def operation(item):
             previous = item['folders'].get(folder, dict(files=[], excluded=[]))
             excluded = [] if refresh else previous['excluded']
             ordered = ordered_folder_files(dict(files=previous['files'],excluded=excluded),files)
-            item['folders'][folder] = dict(files=ordered, excluded=excluded,
-                                          excluded_folders=[] if refresh else previous.get('excluded_folders',[]))
+            now = timestamp()
+            replace_files(previous, ordered, now)
+            previous.update(excluded=excluded, excluded_folders=[] if refresh else previous.get('excluded_folders',[]))
+            item['folders'][folder] = previous
+            hidden = {path_key(p) for p in previous['excluded_folders']}
+            for directory in directories:
+                if path_key(directory) not in hidden:
+                    item['folders'].setdefault(directory, dict(files=[], excluded=[], added=now))
         self.update(identity, operation)
 
     def set_files(self, identity, paths, folder=None, removed=()):
         paths = unique_paths(paths)
         def operation(item):
-            if item['kind'] == 'list': item['files'] = paths
+            if item['kind'] == 'list': replace_files(item, paths, timestamp())
             else:
                 record = item['folders'].setdefault(canonical(folder or item['root']), dict(files=[], excluded=[]))
-                record['files'] = paths
+                replace_files(record, paths, timestamp())
                 keys = {path_key(p) for p in paths}
                 record['excluded'] = [p for p in unique_paths(record['excluded'] + list(removed))
                                       if path_key(p) not in keys]

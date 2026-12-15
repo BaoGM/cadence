@@ -8,27 +8,28 @@ import uuid
 
 from PySide6.QtCore import QStandardPaths, QThread, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QTabBar, QCheckBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
     QSizePolicy, QTabWidget, QVBoxLayout, QWidget)
 
+import admin_mode
 import support_ticket as ticket
 from diagnostics import log_directory
 from ui_text import language
 
 
 class Delivery(QThread):
-    def __init__(self, base, report, files, online, parent):
+    def __init__(self, base, report, files, reviewed, parent):
         super().__init__(parent)
-        self.base, self.report, self.files, self.online = base, report, files, online
+        self.base, self.report, self.files, self.reviewed = base, report, files, reviewed
         self.folder, self.code, self.receipt = None, 'write', ''
 
     def run(self):
         try:
             self.folder = ticket.save_bundle(self.base, self.report, self.files)
-            if self.online:
+            if self.reviewed is not None:
                 self.code = 'uncertain'
-                self.code, self.receipt = ticket.submit(self.report)
+                self.code, self.receipt = ticket.submit(self.reviewed)
             else:
                 self.code = 'saved'
             logging.info('Support result: %s files=%d', self.code, len(self.files))
@@ -39,6 +40,98 @@ class Delivery(QThread):
             logging.error('Support delivery: %s, error=%s', self.code, type(exc).__name__)
 
 
+class GitHubPreview(QDialog):
+    def __init__(self, parent, report):
+        super().__init__(parent)
+        self.report = report
+        self.reviewed = None
+        t = parent._t
+        self.setWindowTitle(t('Aperçu GitHub', 'GitHub preview'))
+        self.setMinimumSize(410, 340)
+        self.resize(min(640, parent.width()), min(660, parent.height()))
+        root = QVBoxLayout(self)
+        private = report['kind'] == 'security'
+        note = QLabel(t('GitHub · Signalement privé', 'GitHub · Private advisory') if private else
+                      t('GitHub · Publication publique', 'GitHub · Public issue'))
+        note.setStyleSheet('font-weight:bold; color:#f3c77a;')
+        root.addWidget(note)
+        warning = QLabel(t('Vérifiez les données ci-dessous. Les fichiers restent sur votre ordinateur.',
+                           'Review the details below. Files stay on your computer.'))
+        warning.setWordWrap(True)
+        root.addWidget(warning)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        root.addWidget(scroll, 1)
+        body = QWidget()
+        scroll.setWidget(body)
+        grid = QGridLayout(body)
+        grid.setContentsMargins(2, 2, 8, 2)
+        self.fields = {}
+        for key,row,col,span in [('title',0,0,2),('version',2,0,1),('system',2,1,1),
+                                 ('steps',4,0,2),('actual',6,0,2),('expected',8,0,2),('contact',8,0,2)]:
+            if key == ('expected' if private else 'contact'):
+                continue
+            label = QLabel(ticket.label(report, key))
+            if key == 'title' and report['kind'] == 'suggestion':
+                label.setText(label.text() + ' · [Suggestion]')
+            label.setWordWrap(True)
+            grid.addWidget(label,row,col,1,span)
+            if key in ('title','version','system','contact'):
+                field = QLineEdit(report[key])
+                field.setMinimumHeight(29)
+            else:
+                field = QPlainTextEdit()
+                field.setPlainText(report[key])
+                field.setTabChangesFocus(True)
+                field.setMinimumHeight(65)
+                field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+                grid.setRowStretch(row+1, 1)
+            label.setBuddy(field)
+            self.fields[key] = field
+            grid.addWidget(field,row+1,col,1,span)
+        self.include = QCheckBox(t('Inclure le texte du journal', 'Include log text'))
+        self.include.setVisible(bool(report['log']))
+        grid.addWidget(self.include,10,0,1,2)
+        self.log = QPlainTextEdit()
+        self.log.setPlainText(report['log'])
+        self.log.setTabChangesFocus(True)
+        self.log.setMinimumHeight(105)
+        self.log.hide()
+        grid.addWidget(self.log,11,0,1,2)
+        self.include.toggled.connect(self.log.setVisible)
+        self.include.toggled.connect(lambda checked: scroll.ensureWidgetVisible(self.log) if checked else None)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet('color:#f3c77a;')
+        self.error.hide()
+        root.addWidget(self.error)
+        buttons = QHBoxLayout()
+        root.addLayout(buttons)
+        parent._button(buttons,t('Annuler','Cancel'),self.reject)
+        buttons.addStretch(1)
+        self.confirm = parent._button(buttons,t('Envoyer en privé','Send privately') if private else
+                                      t('Publier sur GitHub','Publish on GitHub'),self.accept)
+        self.confirm.setObjectName('ticketSend')
+
+    def accept(self):
+        t = self.parent()._t
+        report = dict(self.report, log=self.log.toPlainText().strip() if self.include.isChecked() else '')
+        for key, field in self.fields.items():
+            report[key] = (field.text() if isinstance(field, QLineEdit) else field.toPlainText()).strip()
+        error = ticket.validate(report) or ticket.validate(ticket.for_github(report))
+        if not admin_mode.allowed():
+            self.error.setText(t('Mode administrateur requis.', 'Administrator mode required.'))
+        elif error:
+            name = ticket.label(report,error) if error in ticket.LIMITS else 'Support'
+            self.error.setText(name + t(' · Vérifiez le contenu et la longueur.', ' · Check the content and length.'))
+            self.fields.get(error, self.log).setFocus()
+        else:
+            self.reviewed = report
+            super().accept()
+            return
+        self.error.show()
+
+
 class SupportDialog(QDialog):
     def __init__(self, parent, version):
         super().__init__(parent)
@@ -47,6 +140,7 @@ class SupportDialog(QDialog):
         self.system = ('Windows • build ' + str(sys.getwindowsversion().build)
                        if sys.platform == 'win32' else sys.platform)
         self.job = None
+        self.category = 'bug'
         self.private = False
         self.drafts, self.requests = {}, {}
         self.setWindowTitle('Cadence · Support')
@@ -59,12 +153,21 @@ class SupportDialog(QDialog):
             QScrollArea {border:0;}
             QPushButton#ticketSend {background:#2d776f; color:white; padding:6px 12px;}
             QPushButton#ticketSend:hover {background:#358c82;}
+            QPushButton#ticketSend:disabled {background:#202b35; color:#96a4b0;}
+            QTabBar#ticketCategory::tab {background:#1b2731; border:none; padding:6px; color:#c6d3de;}
+            QTabBar#ticketCategory::tab:selected {background:#204143; color:#87ede0; border-bottom:2px solid #65dfd0;}
         """)
         t = self._t
         layout = QVBoxLayout(self)
         layout.setSpacing(9)
-        self.kind = QComboBox()
-        self.kind.addItems([ticket.label({'kind': key, 'lang': self.lang}, key) for key in ('bug', 'security')])
+        self.kind = QTabBar()
+        self.kind.setObjectName('ticketCategory')
+        self.kind.setExpanding(True)
+        self.kind.setElideMode(Qt.ElideNone)
+        self.kind.setUsesScrollButtons(True)
+        self.categories = ('bug','security','suggestion')
+        for category in self.categories:
+            self.kind.addTab(ticket.label({'kind': category, 'lang': self.lang}, category))
         self.kind.setMinimumHeight(30)
         layout.addWidget(self.kind)
         self.tabs = QTabWidget()
@@ -105,7 +208,7 @@ class SupportDialog(QDialog):
         files_scroll.setWidgetResizable(True)
         files_scroll.setWidget(attachments)
         self.tabs.addTab(files_scroll, t('Journal et fichiers', 'Log and files'))
-        attachments_layout.addWidget(QLabel(t('Texte joint au signalement GitHub', 'Text included in the GitHub report')))
+        attachments_layout.addWidget(QLabel(t('Journal local · envoi facultatif après relecture', 'Local log · optional after review')))
         logs = QHBoxLayout()
         attachments_layout.addLayout(logs)
         self._button(logs, t('Journal récent', 'Recent log'), lambda: self._add_log(True))
@@ -149,7 +252,7 @@ class SupportDialog(QDialog):
         self._button(actions, t('Enregistrer localement', 'Save locally'), lambda: self._start(False))
         self.send = self._button(actions, '', lambda: self._start(True))
         self.send.setObjectName('ticketSend')
-        self.kind.currentIndexChanged.connect(self._change)
+        self.kind.currentChanged.connect(self._change)
         self._change(0, initial=True)
         self.fields['title'].setFocus()
 
@@ -166,7 +269,7 @@ class SupportDialog(QDialog):
         return button
 
     def _report(self):
-        return dict(kind='security' if self.private else 'bug', lang=self.lang,
+        return dict(kind=self.category, lang=self.lang,
                     **{key: (field.text() if isinstance(field, QLineEdit) else field.toPlainText()).strip()
                        for key, field in self.fields.items()})
 
@@ -175,9 +278,10 @@ class SupportDialog(QDialog):
 
     def _change(self, index, initial=False):
         if not initial:
-            self.drafts[self.private] = (self._report(), self._paths())
-        self.private = bool(index)
-        state, files = self.drafts.get(self.private, ({'version': self.version, 'system': self.system}, []))
+            self.drafts[self.category] = (self._report(), self._paths())
+        self.category = self.categories[index]
+        self.private = self.category == 'security'
+        state, files = self.drafts.get(self.category, ({'version': self.version, 'system': self.system}, []))
         self.files.clear()
         self.files.addItems(files)
         for key, field in self.fields.items():
@@ -187,7 +291,7 @@ class SupportDialog(QDialog):
             else:
                 field.setPlainText(value)
         for key, label in self.labels.items():
-            label.setText(ticket.label({'kind': 'security' if self.private else 'bug', 'lang': self.lang}, key)
+            label.setText(ticket.label({'kind': self.category, 'lang': self.lang}, key)
                           + ('' if key == 'contact' else ' *'))
         for key, visible in [('expected', not self.private), ('contact', self.private)]:
             self.labels[key].setVisible(visible)
@@ -196,12 +300,20 @@ class SupportDialog(QDialog):
             self.grid.removeWidget(widget)
             self.grid.addWidget(widget, row, 0 if self.private else 1, 1, 2 if self.private else 1)
         t = self._t
-        self.send.setText(t('Envoyer en privé', 'Send privately') if self.private else t('Publier sur GitHub', 'Publish on GitHub'))
-        self.notice.setText(t('Le rapport et le journal seront envoyés en privé sur GitHub. N’incluez aucun secret.',
-                              'The report and log will be sent privately to GitHub. Do not include secrets.')
-                            if self.private else
-                            t('Le rapport et le journal seront publics sur GitHub. Retirez les données personnelles ou confidentielles.',
-                              'The report and log will be public on GitHub. Remove personal and confidential details.'))
+        self.send.setText(t('Aperçu GitHub…', 'GitHub preview…'))
+        self.send.setEnabled(admin_mode.allowed())
+        self.send.setToolTip(t('Envoi réservé au mode administrateur Windows.',
+                               'Sending requires Windows administrator mode.'))
+        self.tabs.setTabText(0, t('Détails','Details') if self.category == 'suggestion' else t('Signalement','Report'))
+        if not self.send.isEnabled():
+            self.notice.setText(t('Enregistrement local disponible. Envoi GitHub réservé au mode administrateur.',
+                                  'Local saving available. Sending to GitHub requires administrator mode.'))
+        elif self.private:
+            self.notice.setText(t('Signalement privé sur GitHub. N’incluez aucun secret.',
+                                  'Private GitHub advisory. Do not include secrets.'))
+        else:
+            self.notice.setText(t('Publication publique sur GitHub. Retirez les données personnelles ou confidentielles.',
+                                  'Public GitHub issue. Remove personal and confidential details.'))
         self.tabs.setCurrentIndex(0)
 
     def _add_log(self, recent):
@@ -248,27 +360,28 @@ class SupportDialog(QDialog):
             self.path.setFocus()
             return
         report = self._report()
+        reviewed = None
         if online:
-            error = ticket.validate(report)
-            if error:
-                if error in self.fields:
-                    self.tabs.setCurrentIndex(int(error == 'log'))
-                    self.fields[error].setFocus()
-                    message = ticket.label(report, error) + t(' · À vérifier, limite de ', ' · Check this field, limit ') + str(ticket.LIMITS[error])
-                else:
-                    message = t('Raccourcissez le journal ou le rapport (55 000 caractères maximum).',
-                                'Shorten the log or report (55,000 characters maximum).')
-                QMessageBox.warning(self, 'Support', message)
+            if not admin_mode.allowed():
+                self.send.setEnabled(False)
+                self.notice.setText(self.send.toolTip())
                 return
-            if self.files.count():
-                prompt = t('Les fichiers resteront dans le dossier local. Seuls le rapport et le texte du journal seront envoyés.',
-                           'Files will stay in the local folder. Only the report and log text will be sent.')
-                if QMessageBox.question(self, self.send.text(), prompt + '\n\n' + self.send.text() + ' ?',
-                                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            preview = GitHubPreview(self,report)
+            try:
+                if preview.exec() != QDialog.Accepted or preview.reviewed is None:
                     return
-        request = tuple(report.items())
-        report['requestId'] = self.requests.setdefault(request, str(uuid.uuid4())) if online else str(uuid.uuid4())
-        self.job = Delivery(base, report, self._paths(), online, self)
+                reviewed = preview.reviewed
+            finally:
+                preview.deleteLater()
+            if not admin_mode.allowed():
+                self.send.setEnabled(False)
+                self.notice.setText(self.send.toolTip())
+                return
+            reviewed['requestId'] = self.requests.setdefault(tuple(reviewed.items()), str(uuid.uuid4()))
+            report = dict(reviewed, log=report['log'])
+        else:
+            report['requestId'] = str(uuid.uuid4())
+        self.job = Delivery(base, report, self._paths(), reviewed, self)
         self.job.finished.connect(self._finish)
         self.setEnabled(False)
         self.setWindowTitle('Support · ' + (t('Envoi…', 'Sending…') if online else t('Enregistrement…', 'Saving…')))
@@ -285,6 +398,7 @@ class SupportDialog(QDialog):
                                                    'Save incomplete. Check the folder and files. Nothing was sent.'))
             return
         messages = {
+            'denied': t('Envoi refusé. Mode administrateur requis.', 'Sending denied. Administrator mode required.'),
             'saved': t('Enregistré localement.', 'Saved locally.'),
             'sent': t('Envoi confirmé sur GitHub.', 'GitHub submission confirmed.'),
             'unavailable': t('Envoi impossible. Vérifiez la connexion ou réessayez plus tard.',

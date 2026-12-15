@@ -139,12 +139,21 @@ class PCMDevice(QIODevice):
         self.pcm=pcm; self.start=start; self.a=a; self.b=b; self.passes=passes
         self.position=start; self.pass_number=first_pass; self.total_read=0
         self.speed=speed; self.tempo=None
-        self.finished=False
+        self.finished=False; self.io_error=None
         self.open(QIODevice.OpenModeFlag.ReadOnly)
     def isSequential(self): return True
     def atEnd(self): return self.finished
     def bytesAvailable(self): return (0 if self.finished else 65536)+super().bytesAvailable()
     def readData(self,maxlen):
+        # Never propagate a missing or disconnected cache through the Qt audio callback.
+        try:
+            return self.read_pcm(maxlen)
+        except OSError as error:
+            self.io_error=str(error)
+            self.finished=True
+            logging.exception('Playback cache read failed')
+            return b''
+    def read_pcm(self,maxlen):
         remaining=maxlen//SAMPLE_BYTES
         chunks=[]
         while remaining>0 and not self.finished:

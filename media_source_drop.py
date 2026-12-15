@@ -65,13 +65,14 @@ class MediaSourceDrops(QObject):
             elif node:
                 folder=node; records=panel.store.entry(entry)['folders']
             else:
-                paths=panel.store.files(entry)
+                paths=panel.store.display_files(entry)
         self.import_sources(paths,identity,frame,folder=folder,records=records,autoplay=autoplay)
 
     def import_sources(self,paths,identity=None,frame=None,*,folder=None,records=None,autoplay=False):
         from media import prepare_batch
         from playlist_store import folder_tree_files
         window=self.window; doc=window.doc
+        source=window.playlists_panel.current if autoplay else None
         if window.job or not (paths or folder): return
         window.commit_exposure(); window.clip_tools.commit()
         tracks=doc.state.tracks; original_rate=doc.fps
@@ -91,6 +92,7 @@ class MediaSourceDrops(QObject):
                 window.install_doc(doc)
                 if autoplay:
                     panel=window.playlists_panel
+                    panel.record_opened(source,paths)
                     panel.pending_playback=doc; panel.play_timer.start()
         window.begin_media_open(paths or [folder], 'Ajout de médias',prepare,success)
 

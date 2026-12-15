@@ -5,6 +5,7 @@ import re
 from PySide6.QtCore import QObject,QEvent,QSettings,QStandardPaths,QUrl,Qt,QSize,Slot
 from PySide6.QtGui import QPixmap,QIcon,QPainter,QPainterPath,QColor
 from PySide6.QtWidgets import QApplication,QFileDialog,QToolButton,QListView,QFileIconProvider,QHBoxLayout,QFileSystemModel
+from shiboken6 import createdByPython
 from studio_icons import icon
 from ui_text import tr
 
@@ -170,9 +171,18 @@ class FavoriteButton(QToolButton):
 
 
 class FilePlaces(QObject):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._qt_dialogs = {}
 
     def eventFilter(self,obj,event):
         if event.type()==QEvent.Type.Show and isinstance(obj,QFileDialog):
+            # Static QFileDialog helpers keep only the C++ instance alive. Retain the
+            # wrapper and its Python sidebar state until Qt finishes destroying it.
+            key = id(obj)
+            if not createdByPython(obj) and key not in self._qt_dialogs:
+                self._qt_dialogs[key] = obj
+                obj.destroyed.connect(lambda _obj=None, key=key: self._qt_dialogs.pop(key, None))
             filename='Nom de dossier :' if obj.fileMode()==QFileDialog.FileMode.Directory else 'Nom de fichier :'
             for role,text in ((QFileDialog.DialogLabel.LookIn,'Dossier :'),
                               (QFileDialog.DialogLabel.FileName,filename),

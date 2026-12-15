@@ -20,6 +20,7 @@ class MediaTrackController:
         timeline.trimPreviewChanged.connect(self.preview_trim_frame)
         timeline.mediaEdgeFocused.connect(self.seek)
         timeline.mediaReversed.connect(lambda *args:self.edit_track_structure(self.doc.reverse_clip,*args))
+        timeline.flowLinkChanged.connect(lambda *args:self.edit_track_structure(self.doc.set_clip_flow_link,*args))
         timeline.mediaReferenceRequested.connect(self.use_track_reference)
         from volume_shortcut import VolumeShortcut
         self.volume_shortcut=VolumeShortcut(self)

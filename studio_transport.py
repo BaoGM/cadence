@@ -23,6 +23,14 @@ class TransportButton(QPushButton):
     def sizeHint(self):
         return QSize(self.maximumWidth(), self.height())
 
+    def set_scale(self, factor):
+        if not hasattr(self, '_base_widths'):
+            self._base_widths = self.minimumWidth(), self.maximumWidth()
+        minimum, maximum = self._base_widths
+        self.setFixedHeight(round(30 * factor))
+        self.setMinimumWidth(round(minimum * factor))
+        self.setMaximumWidth(round(maximum * factor))
+
     def setSymbol(self, symbol):
         self.symbol = symbol
         self.update()
@@ -41,7 +49,8 @@ class TransportButton(QPushButton):
         if not self.isEnabled() or self.symbol == 'once':
             color = QColor('#8a99a9')
         p.translate(self.width()/2, self.height()/2)
-        p.scale(0.94, 0.94)
+        scale = .94 * self.height() / 30
+        p.scale(scale, scale)
         p.setPen(QPen(color, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         self.draw_symbol(p, color)
         p.end()
@@ -132,6 +141,12 @@ class VolumeBars(QWidget):
             QSlider[muted="true"]::handle:horizontal {border:2px solid #8593a0;}
         """)
         self.refresh()
+
+    def set_scale(self, factor):
+        self.setFixedSize(round(130 + 60 * (factor - 1)), round(32 * factor))
+        self.speaker.setFixedSize(round(26 * factor), round(28 * factor))
+        size = round(17 * factor)
+        self.speaker.setIconSize(QSize(size, size))
 
     def value(self):
         return self.slider.value()

@@ -102,6 +102,7 @@ class WorkspaceModes(QObject):
         self.layouts[mode]=encoded(self.w.saveState())
     def reset(self,all_modes=False):
         self.capture()
+        self.w.compact_transport.reset_size()
         self.w.timecode_overlay.set_locked(True)
         self.w.timecode_overlay.set_position([.5,1])
         if self.w.video_fullscreen: self.w.toggle_fullscreen()

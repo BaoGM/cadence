@@ -1,11 +1,11 @@
-Cadence 2.0.42 - Guide rapide
+Cadence 2.0.48 - Guide rapide
 
 Les exemples de touches correspondent au profil QWERTY d’origine. Les raccourcis actifs de votre disposition, y compris vos personnalisations, figurent à la fin du guide.
 
 ----------------------------------------
 Ouvrir, enregistrer et exporter
 
-Fichier > Ouvrir des médias ajoute des vidéos ou des pistes WAV et MP3 à la suite. Vous pouvez également déposer les fichiers dans la fenêtre ou double-cliquer sur l’accueil vide. Un média audio seul s’affiche sur fond noir. Le premier média fixe la cadence de la timeline.
+Fichier > Ouvrir des médias ajoute des vidéos ou des pistes WAV, MP3, FLAC, AAC et M4A à la suite. Les pistes audio peuvent apparaître avant la fin du décodage. La progression Audio s’affiche pendant leur préparation. Déplacez la tête de lecture sur une piste pour lui donner la priorité. Si vous lancez la lecture pendant sa préparation, elle démarre dès que le son est prêt. Appuyez à nouveau sur Lecture ou déplacez la tête pour annuler cette attente. Vous pouvez également déposer les fichiers dans la fenêtre ou double-cliquer sur l’accueil vide. Un média audio seul s’affiche sur fond noir. Le premier média fixe la cadence de la timeline.
 
 Dans le sélecteur de fichiers, ouvrez un dossier puis cliquez sur l’étoile à côté du chemin. Il apparaît dans la colonne de gauche. Cliquez de nouveau sur l’étoile dorée pour retirer uniquement le raccourci.
 
@@ -41,9 +41,27 @@ La molette zoome dans la vidéo. Glissez avec le bouton central pour déplacer l
 La timeline affiche les numéros d’images par défaut. La position du code temporel superposé est verrouillée par défaut. Son clic droit permet de le déverrouiller pour le déplacer. Affichage > Dupliquer l’image vidéo ouvre une fenêtre indépendante synchronisée, également accessible au clic droit sur la vidéo. Glissez l’image pour déplacer la fenêtre et ses bords pour la redimensionner. Survolez le bas au centre pour régler la lecture, le premier plan ou l’opacité. Espace commande la lecture, Tab révèle les commandes et Échap ferme la fenêtre.
 
 ----------------------------------------
+Commandes de lecture
+
+Pour régler la taille des commandes de lecture, activez Affichage > Modifier la disposition des panneaux. Faites glisser la bordure supérieure des commandes vers le haut pour les agrandir ou vers le bas pour les réduire. Les icônes suivent la taille des boutons. Double-cliquez sur cette bordure ou utilisez son menu contextuel pour revenir à la taille initiale. Dans Préférences, vous pouvez rétablir cette taille seule ou restaurer toute l’interface.
+
+Flow Production Tracking (ShotGrid)
+
+Dans la timeline, faites un clic droit sur un clip puis choisissez Flow Production Tracking > Associer un lien… Collez l’adresse HTTPS de sa version, qui se termine par /detail/Version/123. Le même menu permet de modifier, retirer ou ouvrir le lien après vérification de l’adresse. Cadence ne contacte pas Flow. À votre demande, le navigateur ouvre la page avec votre session habituelle.
+
+Le lien est conservé dans le fichier du projet et dans la récupération de session. Les projets contenant un lien utilisent le format 25. Conservez une copie avant d’ouvrir le montage dans une version antérieure et retirez les liens internes avant de le partager.
+
+Support et suggestions
+
+Dans Aide > Support, choisissez Problème, Faille ou Suggestion. L’enregistrement local de Ticket.txt, du journal et des fichiers est accessible à tous. Pour envoyer sur GitHub, lancez Cadence en tant qu’administrateur Windows. Vérifiez et corrigez le texte dans Aperçu GitHub. Les problèmes et les suggestions sont publics. Les failles sont transmises en privé. Seul le texte du journal peut être ajouté à l’envoi, en cochant la case à chaque aperçu. Les fichiers restent sur votre ordinateur.
+
 Bibliothèque, médias et références
 
+Triez séparément les dossiers et listes, leurs fichiers, les médias et les références. Dans chaque panneau, choisissez l’ordre manuel, le nom, la date d’ajout ou la dernière ouverture et le sens du tri. Les dates inconnues restent en fin de liste. Les montages temporaires conservent leur ordre.
+Dans Médias et Références, la dernière ouverture correspond au double-clic dans le panneau. Le tri est local et conserve le montage et l’ordre de comparaison A/B indiqué par les numéros. Revenez à l’ordre manuel pour réorganiser les références.
+
 La Bibliothèque réunit les listes libres et les dossiers suivis. Nouveau… crée une liste vide, une liste depuis des fichiers ou suit un dossier. Cliquez sur un dossier pour afficher ses vidéos directes. Un double-clic ouvre ses vidéos à la suite ou déplie ses sous-dossiers lorsqu’il ne contient aucune vidéo directe.
+Dans la Bibliothèque, ouvrez une liste enregistrée. Maintenez Alt et faites glisser un clip de la timeline sur la zone des vidéos de la liste. Relâchez la souris avant Alt. La liste référence les vidéos sources entières de la plage déplacée, sans doublons. Le montage et les fichiers restent intacts.
 
 Un clic sélectionne un fichier, Ctrl+clic ajoute ou retire un fichier et Maj+clic sélectionne une plage. Un double-clic lit la vidéo choisie. Si plusieurs vidéos sont sélectionnées, double-cliquez sur l’une d’elles pour les ajouter à la fin de la piste active, dans l’ordre de la liste, et lancer leur lecture. Ouvrir une liste remplace la timeline et conserve le montage précédent dans Temporaire, avec ses pistes, dessins, marqueurs et annulations. Enregistrez les montages temporaires à conserver après la fermeture.
 
@@ -136,7 +154,7 @@ Fichier > Options regroupe les préférences, les raccourcis et les gestes de na
 
 Le profil de raccourcis est QWERTY par défaut. Au premier passage en AZERTY, les commandes suivent la position physique des touches. Chaque profil conserve ensuite ses réglages. Cliquez dans une case pour réattribuer la touche. Importer, Exporter et Réinitialiser gèrent ces réglages. Le défilement vidéo est réglé à 25 pixels par image, les infobulles sont désactivées par défaut. Dans un champ numérique, glissez horizontalement. Maj affine le réglage.
 
-Cadence recherche les mises à jour Windows 2.0 au démarrage et chaque jour si vous laissez l’application ouverte. Les préversions sont incluses par défaut. Ces deux options se règlent dans Préférences. Aide > Rechercher des mises à jour lance une vérification immédiate, même si Cadence est ouvert en tant qu’administrateur. Les copies portables et par utilisateur téléchargent et vérifient la mise à jour en arrière-plan. Choisissez Redémarrer maintenant ou Plus tard. Au redémarrage, la nouvelle version remplace l’exécutable au même emplacement et conserve les associations de fichiers. Si elle ne démarre pas, Cadence restaure la version précédente. Pour une installation partagée dans Program Files\Cadence 2.0, activez la maintenance dans l’installateur ou choisissez Aide > Rechercher des mises à jour > Activer les mises à jour… depuis Cadence déjà installé. L’activation nécessite les droits administrateur. Les utilisateurs reçoivent ensuite la même invitation à redémarrer. Après la mise à jour, Cadence se rouvre avec les droits habituels de la session Windows. Fermez les autres instances de Cadence avant d’appliquer la mise à jour.
+Cadence recherche les mises à jour Windows 2.0 au démarrage et chaque jour si vous laissez l’application ouverte. La vérification automatique et les versions de test sont activées par défaut. Pour modifier ces deux réglages dans Préférences, lancez Cadence en tant qu’administrateur Windows. Aide > Rechercher des mises à jour lance une vérification immédiate, même si Cadence est ouvert en tant qu’administrateur. Les copies portables et par utilisateur téléchargent et vérifient la mise à jour en arrière-plan. Choisissez Redémarrer maintenant ou Plus tard. Au redémarrage, la nouvelle version remplace l’exécutable au même emplacement et conserve les associations de fichiers. Si elle ne démarre pas, Cadence restaure la version précédente. Pour une installation partagée dans Program Files\Cadence 2.0, activez la maintenance dans l’installateur ou choisissez Aide > Rechercher des mises à jour > Activer les mises à jour… depuis Cadence déjà installé. L’activation nécessite les droits administrateur. Les utilisateurs reçoivent ensuite la même invitation à redémarrer. Après la mise à jour, Cadence se rouvre avec les droits habituels de la session Windows. Fermez les autres instances de Cadence avant d’appliquer la mise à jour.
 
 Commentaires de revue
 Dans le panneau droit, ouvrez Commentaires. Cliquez sur un marqueur ou parcourez la liste avec ↑ et ↓ pour aller à son image. Suppr ou le menu contextuel supprime le marqueur et sélectionne le suivant en gardant la tête de lecture en place. En cas de chevauchement, le panneau affiche le dernier marqueur commencé.

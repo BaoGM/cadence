@@ -1,11 +1,11 @@
-Cadence 2.0.42 - Quick guide
+Cadence 2.0.48 - Quick guide
 
 The key examples use the original QWERTY profile. The list at the end shows the active shortcuts for your layout, including your custom bindings.
 
 ----------------------------------------
 Open, save and export
 
-File > Open media appends video, WAV or MP3 files in sequence. You can also drop files into the window or double-click the empty welcome screen. An audio-only file has a black picture. The first file sets the timeline frame rate.
+File > Open media appends video, WAV, MP3, FLAC, AAC and M4A files in sequence. Audio clips can appear before decoding finishes. Audio shows preparation progress. Move the playhead to a clip to give it priority. If you press Play while the clip is being prepared, playback starts when its sound is ready. Press Play again or move the playhead to cancel the wait. You can also drop files into the window or double-click the empty welcome screen. An audio-only file has a black picture. The first file sets the timeline frame rate.
 
 In the file picker, open a folder and click the star next to its path. It appears in the left sidebar. Click the gold star again to remove only the shortcut.
 
@@ -41,9 +41,27 @@ Use the wheel to zoom the video. Middle-drag to pan, Ctrl + horizontal middle-dr
 The timeline shows frame numbers by default. The timecode overlay position is locked by default. Right-click the overlay to unlock and move it. View > Duplicate video view opens an independent, synchronized window, also available by right-clicking the video. Drag the picture to move the window or its edges to resize it. Hover near the lower center to access playback, always-on-top and opacity controls. Space plays or pauses, Tab reveals the controls and Escape closes the window.
 
 ----------------------------------------
+Playback controls
+
+To resize playback controls, enable View > Edit panel layout. Drag the top edge of the controls up to enlarge them or down to shrink them. Icons scale with the buttons. Double-click the edge or use its context menu to restore the default size. In Preferences you can reset just the control size or restore the entire interface.
+
+Flow Production Tracking (ShotGrid)
+
+Right-click a timeline clip and choose Flow Production Tracking to link its version. Paste its HTTPS address ending in /detail/Version/123. The same menu lets you edit, remove or open the link after reviewing the address. Cadence does not contact Flow. Your browser opens the page using your usual session on request.
+
+The project file and recovery session store the link. Linked projects use format 25. Keep a copy before opening the edit in an older version and remove internal links before sharing.
+
+Support and suggestions
+
+In Help > Support, choose Issue, Vulnerability or Suggestion. Everyone can save Ticket.txt, logs and files locally. To send a report to GitHub, run Cadence as a Windows administrator. Review and edit the details in GitHub preview. Issues and suggestions are public. Vulnerabilities are sent privately. You can opt in to include log text at each preview. Files stay on your computer.
+
 Library, media and references
 
+Sort folders and lists, their files, media and references independently. In each panel, choose manual order, name, date added or last opened and the sort direction. Unknown dates appear last. Temporary edits keep their order.
+In Media and References, last opened records a double-click in that panel. Sorting is local and preserves the edit and the numbered A/B comparison order. Switch to manual order to rearrange references.
+
 Library stores free playlists and watched folders. New… creates an empty playlist, creates one from files or watches a folder. Click a folder to list its immediate videos. Double-click to open those videos in sequence, or to expand or collapse its subfolders when it has no immediate videos.
+In the Library, open a saved playlist. Hold Alt and drag a timeline clip onto the playlist’s video area. Release the mouse before Alt. The playlist links to the full source videos in the dragged range without duplicates. Your edit and files stay unchanged.
 
 Click a video to select it, Ctrl-click to add or remove one and Shift-click to select a range. Double-click to play the chosen video. With several videos selected, double-click one of them to append them to the active track in list order and play them. Opening a playlist replaces the timeline and stores the previous edit in Temporary, including tracks, drawings, markers and undo history. Save temporary edits you want to keep after closing Cadence.
 
@@ -136,7 +154,7 @@ File > Options contains preferences, shortcuts and navigation gestures. Preview 
 
 QWERTY is the default shortcut layout. When first switching to AZERTY, bindings follow the physical key positions. Each profile then keeps its settings. Click a shortcut field to reassign the key. Use Import, Export and Reset to manage your settings. Video scrubbing defaults to 25 pixels per frame, with tooltips off. Drag horizontally in a numeric field or hold Shift for finer control.
 
-Cadence checks for Windows 2.0 updates at startup and daily while the application stays open. Previews are included by default. Both settings are in Preferences. Use Help > Check for updates for an immediate check, even when running Cadence as administrator. Portable and per-user copies download and verify the update in the background. Choose Restart now or Later. On restart, Cadence replaces the executable at its original location and keeps file associations. If the new version fails to start, Cadence restores the previous version. For a shared installation in Program Files\Cadence 2.0, enable maintenance during setup or choose Help > Check for updates > Enable updates… in the installed application. Enabling maintenance requires administrator rights. Users then receive the same restart prompt. After the update, Cadence reopens with the usual permissions of your Windows session. Close other running copies of Cadence before applying the update.
+Cadence checks for Windows 2.0 updates at startup and daily while the application stays open. Automatic checks and preview releases are enabled by default. Run Cadence as a Windows administrator to change either setting in Preferences. Use Help > Check for updates for an immediate check, even when running Cadence as administrator. Portable and per-user copies download and verify the update in the background. Choose Restart now or Later. On restart, Cadence replaces the executable at its original location and keeps file associations. If the new version fails to start, Cadence restores the previous version. For a shared installation in Program Files\Cadence 2.0, enable maintenance during setup or choose Help > Check for updates > Enable updates… in the installed application. Enabling maintenance requires administrator rights. Users then receive the same restart prompt. After the update, Cadence reopens with the usual permissions of your Windows session. Close other running copies of Cadence before applying the update.
 
 Review comments
 Open Comments in the right panel. Click a marker or use ↑ and ↓ in the list to jump to its frame. Delete or the context menu removes the marker and selects the next one while keeping the playhead in place. If ranges overlap, the panel shows the most recently started active marker.

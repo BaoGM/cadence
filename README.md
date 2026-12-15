@@ -9,6 +9,7 @@ Cadence is a Windows video review and annotation application for animation. Its 
 - Drawing, text, vector shapes, selections and onion skins.
 - Non-destructive trimming, reverse playback and per-clip Time Warp with editable curves, hold, blend, optical flow, RIFE and optional NVIDIA interpolation.
 - Up to five media tracks with animated reordering. Timeline markers and drawing keys follow edits across linked video tracks.
+- Resizable playback controls in panel layout mode, independent library and media sorting, and optional Flow Production Tracking links for clips.
 - Favorite folders in file dialogs, local support tickets and direct access to capture and playback settings.
 - Configurable playback and editing workspaces, playback bars that can stay visible, and file drops to the media, reference and playlist panels.
 - Review movies, audio and studio image sequence export.

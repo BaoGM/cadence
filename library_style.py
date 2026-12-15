@@ -350,7 +350,8 @@ class SourceRows(QStyledItemDelegate):
         left=rect.left()+7
         key=index.data(PREVIEW_ROLE)
         if self.ordered or key:
-            poster=QRect(left,rect.center().y()-13,44,27)
+            compact = rect.width()<200
+            poster=QRect(left,rect.center().y()-10,32,20) if compact else QRect(left,rect.center().y()-13,44,27)
             painter.setPen(Qt.NoPen); painter.setBrush(QColor('#10171d')); painter.drawRoundedRect(poster,3,3)
             if index.data(POSTER_ROLE):
                 index.data(Qt.ItemDataRole.DecorationRole).paint(painter,poster)
@@ -363,7 +364,7 @@ class SourceRows(QStyledItemDelegate):
                     painter.drawImage(box,image)
                 else:
                     icon(index.data(SYMBOL_ROLE) or 'film',active).paint(painter,QRect(poster.center().x()-8,poster.center().y()-8,16,16))
-            left+=52
+            left+=poster.width()+8
         else:
             icon(index.data(SYMBOL_ROLE) or 'film',active).paint(painter,QRect(left,rect.center().y()-8,16,16))
             left+=24
@@ -374,6 +375,10 @@ class SourceRows(QStyledItemDelegate):
         painter.drawText(label,anchor,painter.fontMetrics().elidedText(title,Qt.ElideMiddle,room))
         if detail:
             font.setPixelSize(11); painter.setFont(font); painter.setPen(QColor('#9aaabb'))
+            if painter.fontMetrics().horizontalAdvance(detail)>room:
+                detail=detail.replace(' × ','×').replace(' · ',' · ')
+            if painter.fontMetrics().horizontalAdvance(detail)>room:
+                detail=detail.replace(' · ','·')
             painter.drawText(QRect(left,rect.top()+19,room,15),anchor,
                              painter.fontMetrics().elidedText(detail,Qt.ElideRight,room))
         painter.restore()

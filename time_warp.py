@@ -47,7 +47,6 @@ def normalized(curve):
 
 
 def target(doc):
-    from model import clip_at
     track = doc.active_track
     frame = doc.state.position
     selected = [(a,b) for track_id,a,b in doc.state.selected_clips if track_id == track.info.id]
@@ -55,7 +54,7 @@ def target(doc):
         frame = selected[0][0]
     elif frame == track.video_length and frame == doc.state.length:
         frame -= 1
-    hit = clip_at(track.segments, frame)
+    hit = track.clip_at(frame)
     if hit:
         index, start, clip = hit
         if clip.length > 1 and clip.media and doc.media[clip.media].get('has_video', True):

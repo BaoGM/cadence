@@ -3,16 +3,16 @@ from dataclasses import dataclass,replace
 import numpy as np
 from PySide6.QtCore import QRectF,QSize,Qt
 from PySide6.QtGui import QImage,QPainter
-from model import clip_at
 from time_warp import video_sample
 
 
 def canvas_size(state, media):
-    keys = (segment.media for track in state.tracks for segment in track.segments)
     if state.second_track is not None:
-        # Multiple tracks use library order so reordering them keeps the canvas size.
-        used = set(keys)
-        keys = (key for key in media if key in used)
+        # Cache membership only. Library order and the actual dimensions can change in place.
+        used = tuple(track.video_keys for track in state.tracks)
+        keys = (key for key in media if any(key in sources for sources in used))
+    else:
+        keys = state.tracks[0].video_keys
     first = next((media[key] for key in keys if key in media and media[key].get('has_video', True)), None)
     return (first['width'], first['height']) if first else (1280, 720)
 
@@ -22,7 +22,7 @@ def frame_layers(state, media, frame, identities=None):
     for track in state.tracks:
         if identities is not None and track.info.id not in identities:
             continue
-        hit = clip_at(track.segments, frame)
+        hit = track.clip_at(frame)
         if hit is None:
             continue
         _, at, segment = hit
@@ -98,7 +98,9 @@ class MixedPCM:
         self.parts=[]; self.samples=sample_at(state.length,fps)
         try:
             for track in state.tracks:
-                segments = track.audible
+                if not track.info.audio_enabled:
+                    continue
+                segments = track.audio
                 if source_keys is not None:
                     segments = tuple(s if s.media is None or s.media in source_keys else replace(s, muted=True)
                                      for s in segments)

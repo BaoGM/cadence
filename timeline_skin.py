@@ -7,7 +7,7 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 
 from studio_icons import paint_icon
-from timeline_index import SegmentIndex
+from model import segment_index
 from ui_text import language, tr
 
 
@@ -40,8 +40,13 @@ def label(p, area, text, color=TEXT, size=12, mono=False, bold=False, align=ALIG
     p.drawText(area, align, shown)
 
 
+@lru_cache(maxsize=32)
+def line_pen(color, width):
+    return QPen(QColor(color), width, Qt.SolidLine, Qt.FlatCap)
+
+
 def line(p, x1, y1, x2, y2, color, width=1):
-    p.setPen(QPen(QColor(color), width, Qt.SolidLine, Qt.FlatCap))
+    p.setPen(line_pen(color, width))
     p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
 
 
@@ -162,9 +167,10 @@ def ruler(t, p):
     readouts=t.frame_readouts(metrics)
     labels=[]
     ratio=t.devicePixelRatioF()
+    span, width = t.span(), t.track_width()
     for frame,major,large in ruler_ticks(t):
         if t.simple and not large: continue
-        x = t.x_for(frame)
+        x = left + (frame - t.view_start) / span * width
         x = left + compact_tick_center(x-left, 2, ratio) if t.simple else x+.5
         if large:
             if not t.simple:
@@ -198,6 +204,11 @@ def cover(p, dest, image):
     p.drawImage(dest, image, QRectF((image.width() - w) / 2, (image.height() - h) / 2, w, h))
 
 
+@lru_cache(maxsize=16)
+def card_style(fill, stroke, selected):
+    return QPen(QColor(stroke), 1.5 if selected else 1), QColor(fill)
+
+
 def card(p, t, rect, segment, meta, selected, lower, expanded):
     if segment.media is None:
         return
@@ -208,8 +219,9 @@ def card(p, t, rect, segment, meta, selected, lower, expanded):
         stroke='#91bab7' if not lower else '#a0b4d3'
     if segment.muted:
         fill, stroke = '#303941', '#56606a'
-    p.setPen(QPen(QColor(stroke), 1.5 if selected else 1))
-    p.setBrush(QColor(fill))
+    pen, color = card_style(fill, stroke, selected)
+    p.setPen(pen)
+    p.setBrush(color)
     p.drawRoundedRect(rect, 3, 3)
     if rect.width() < 8 or t.simple and not segment.muted:
         return
@@ -299,7 +311,7 @@ def simple_strip(t):
     tick_spans=[]
     gap_pixels=max(1,round(3*ratio))
     pixel_width=bar.width()*ratio
-    for index,at,segment in t.track_indices['video'].visible(segments,t.view_start,t.view_start+span):
+    for index,at,segment in segment_index.visible(segments,t.view_start,t.view_start+span):
         if segment.media is None: continue
         start=(at-t.view_start)/span*pixel_width
         end=(at+segment.length-t.view_start)/span*pixel_width
@@ -374,7 +386,42 @@ def simple_ticks(t,p,spans):
             p.drawLines(lines)
 
 
-def tracks(t, p, rows=None):
+def media_windows(t, region):
+    start, span = t.view_start, t.span()
+    if region is None or region.rectCount() == 1 and region.boundingRect().contains(t.rect()):
+        return [(start, start + span)]
+    # Include rounded borders and subpixel clips adjacent to the damaged columns.
+    windows = []
+    left, width, top = t.track_left(), t.track_width(), t.media_top()
+    for rect in sorted(region, key=lambda r: r.left()):
+        if rect.bottom() < top:
+            continue
+        a = start + max(0, rect.left() - left - 6) / width * span
+        b = start + min(width, rect.right() - left + 7) / width * span
+        if b <= a:
+            continue
+        if windows and a <= windows[-1][1]:
+            windows[-1] = windows[-1][0], max(windows[-1][1], b)
+        else:
+            windows.append((a, b))
+    return windows
+
+
+def visible_segments(segments, windows):
+    # A long clip may span both dirty columns. Paint it exactly once.
+    previous = -1
+    for start, end in windows:
+        for i, at, segment in segment_index.visible(segments, start, end):
+            if i > previous:
+                yield at, segment
+                previous = i
+
+
+def tracks(t, p, rows=None, region=None):
+    windows = media_windows(t, region)
+    if not windows:
+        return
+    origin, limit, width, span = t.track_left(), t.track_right(), t.track_width(), t.span()
     for track, y, height in t.media_rows() if rows is None else rows:
         track=t.clip_trim.displayed_track(track)
         lower = track.info.id != t.state.tracks[0].info.id
@@ -387,21 +434,19 @@ def tracks(t, p, rows=None):
         if track.info.audio_expanded:
             kinds.append(('audio', track.audio))
         for kind, segments in kinds:
-            idx = (track.info.id, kind)
-            if idx not in t.track_indices:
-                t.track_indices[idx] = SegmentIndex()
             last_pixel = None
-            for _, at, seg in t.track_indices[idx].visible(segments, t.view_start, t.view_start + t.span()):
-                x1, x2 = t.x_for(at), t.x_for(at + seg.length)
-                if x2 <= t.track_left() or x1 >= t.track_right() or (x2 - x1 < 1 and math.floor(x1) == last_pixel):
+            for at, seg in visible_segments(segments, windows):
+                x1 = origin + (at - t.view_start) / span * width
+                x2 = origin + (at + seg.length - t.view_start) / span * width
+                if x2 <= origin or x1 >= limit or (x2 - x1 < 1 and math.floor(x1) == last_pixel):
                     continue
                 last_pixel = math.floor(x1)
                 meta = t.media.get(seg.media, {})
                 if kind == 'audio':
                     waveform(p, t, seg, meta, y + video_height - 3, x1, x2, track.info.audio_enabled)
                     continue
-                left = max(t.track_left() + 1.5, x1 + 2)
-                right = min(t.track_right() - .5, x2 - 2)
+                left = max(origin + 1.5, x1 + 2)
+                right = min(limit - .5, x2 - 2)
                 rect = QRectF(left, y + .5, max(1, right - left), h)
                 chosen = any(a <= at and b >= at + seg.length for a, b in ranges)
                 card(p, t, rect, seg, meta, chosen, lower, track.info.audio_expanded and h >= 36)
@@ -574,7 +619,7 @@ def markers(t, p):
             label(p,QRectF(x+13,y,min(125,t.track_right()-x-14),h),drag.name,color,11)
 
 
-def paint(t, p):
+def paint(t, p, region=None):
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.SmoothPixmapTransform)
     p.fillRect(t.rect(), QColor(BASE))
@@ -595,7 +640,7 @@ def paint(t, p):
         t.drawing_track.paint_simple(p)
     else:
         if not preview:
-            tracks(t,p)
+            tracks(t,p,region=region)
         t.paint_current_highlight(p)
         t.paint_hover_highlight(p)
         t.drawing_track.paint(p)

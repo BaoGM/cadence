@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from datetime import datetime
 import json
+import os
 from fractions import Fraction
 from threading import Thread
 from library_style import (icon, style_button, panel_strip, panel_heading, LibrarySplitter, LibraryTree,
-                           TreeRows, SourceRows, SYMBOL_ROLE, EmptyHint, set_preview)
+                           TreeRows, SourceRows, SYMBOL_ROLE, EmptyHint, set_preview, VIDEO_PATH_ROLE,
+                           FAVORITE_COUNT_ROLE, FavoriteStars)
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, QTimer, QSignalBlocker, QEvent, QMimeData, QItemSelectionModel
@@ -16,7 +18,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, Q
                               QMenu, QFileDialog, QInputDialog, QSplitter,
                               QScrollArea, QLayout, QLabel, QFrame)
 
-from playlist_store import PlaylistStore, scan_folder, has_subfolders, copy_into_folder, canonical, path_key, VIDEO_EXTENSIONS
+from playlist_store import PlaylistStore, scan_folder, has_subfolders, copy_into_folder, canonical, path_key, VIDEO_EXTENSIONS, FAVORITES_ID
 from ui_text import language, tr
 
 LIBRARY_MIME='application/x-cadence-library'
@@ -152,6 +154,7 @@ class PlaylistPanel(QWidget):
         self.play_timer = QTimer(self); self.play_timer.setInterval(20)
         self.play_timer.timeout.connect(self.start_file_playback)
         self.store = None
+        self.favorite_views = ()
         try: self.store = PlaylistStore()
         except (OSError, ValueError) as error:
             QTimer.singleShot(0, lambda text=str(error): window.error(text))
@@ -177,6 +180,7 @@ class PlaylistPanel(QWidget):
         style_button(new,'plus'); style_button(self.open_button,'open'); style_button(self.refresh_button,'refresh',True)
         splitter = LibrarySplitter(Qt.Orientation.Vertical); splitter.setHandleWidth(6); splitter.setChildrenCollapsible(False)
         self.tree = PlaylistTree(); self.tree.setHeaderHidden(True)
+        self.tree.setUniformRowHeights(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
         self.tree.setDefaultDropAction(Qt.CopyAction)
@@ -191,6 +195,7 @@ class PlaylistPanel(QWidget):
         self.tree.customContextMenuRequested.connect(self.tree_menu)
         splitter.addWidget(self.tree)
         self.files = PlaylistFiles()
+        self.files.setUniformItemSizes(True)
         self.files.setItemDelegate(SourceRows(self.files,thumbnails=window.source_previews)); self.empty_files=EmptyHint(self.files,'')
         self.files.model().rowsMoved.connect(self.reordered)
         self.files.playRequested.connect(self.open_selected_files)
@@ -332,6 +337,52 @@ class PlaylistPanel(QWidget):
             symbol='opened' if opened else 'folder'
             item.setIcon(0,icon(symbol)); item.setData(0,SYMBOL_ROLE,symbol)
 
+    def bind_favorites(self, *views):
+        self.favorite_views = views
+        if self.store:
+            for view in views:
+                view.itemDelegate().stars = FavoriteStars(view, self)
+
+    def is_favorite(self, path):
+        return path_key(path) in self.favorite_keys
+
+    def favorite_label(self, path):
+        return tr('Retirer des favoris') if self.is_favorite(path) else tr('Ajouter aux favoris')
+
+    def favorite_menu(self, menu, view):
+        if not self.store: return
+        rows = sorted(view.selectedItems(), key=view.row)
+        paths = [path for item in rows if (path := item.data(VIDEO_PATH_ROLE))]
+        if not paths: return
+        if any(not self.is_favorite(p) for p in paths):
+            menu.addAction(tr('Ajouter aux favoris'), lambda: self.set_favorites(paths, True))
+        if any(self.is_favorite(p) for p in paths):
+            menu.addAction(tr('Retirer des favoris'), lambda: self.set_favorites(paths, False))
+
+    def sync_favorites(self):
+        entry = self.store.favorites() if self.store else None
+        self.favorite_keys = {path_key(p) for p in entry['files']} if entry else set()
+        if entry:
+            if self.favorites_node is None:
+                node = self.add_node(self.tree, tr('Vidéos favorites'), (FAVORITES_ID, None))
+                node.setIcon(0, icon('favorited'))
+                node.setData(0, SYMBOL_ROLE, 'favorited')
+                self.favorites_node = node
+            self.favorites_node.setData(0, FAVORITE_COUNT_ROLE, len(self.favorite_keys))
+        for view in self.favorite_views:
+            view.viewport().update()
+
+    def set_favorites(self, paths, enabled):
+        if not self.store: return
+        if not self.run(lambda: self.store.set_favorites(paths, enabled)): return
+        if self.current and self.current[0] == FAVORITES_ID:
+            scroll = self.files.verticalScrollBar()
+            position = scroll.value()
+            self.refresh_order()
+            scroll.setValue(position)
+        else:
+            self.sync_favorites()
+
     def rebuild(self, select=None):
         self.rebuilding = True
         current = select or self.current
@@ -339,14 +390,17 @@ class PlaylistPanel(QWidget):
                   for i in range(self.tree.topLevelItemCount())}
         with QSignalBlocker(self.tree):
             self.tree.clear()
+            self.favorites_node = None
             followed = self.add_node(self.tree, tr('Dossiers suivis'), None)
             saved = self.add_node(self.tree, tr('Listes enregistrées'), None)
             temporary = self.add_node(self.tree, tr('Temporaire'), None)
             self.temporary_group = temporary
             for group,symbol in ((saved,'list'),(followed,'library'),(temporary,'time')):
                 group.setIcon(0,icon(symbol)); group.setData(0,SYMBOL_ROLE,symbol)
-            selection = None
+            self.sync_favorites()
+            selection = self.favorites_node if current and current[0] == FAVORITES_ID else None
             for entry in self.store.entries if self.store else []:
+                if entry['id'] == FAVORITES_ID: continue
                 folder = entry.get('root')
                 data = (entry['id'], folder)
                 item = self.add_node(followed if folder else saved, entry['name'], data)
@@ -360,7 +414,8 @@ class PlaylistPanel(QWidget):
             self.sort_tree()
             for group in (followed,saved,temporary): group.setExpanded(expanded.get(group.text(0),group is followed))
             if selection:
-                selection.parent().setExpanded(True); self.tree.setCurrentItem(selection)
+                if selection.parent(): selection.parent().setExpanded(True)
+                self.tree.setCurrentItem(selection)
         self.rebuilding = False
         self.selected(self.tree.currentItem(), None)
 
@@ -391,6 +446,7 @@ class PlaylistPanel(QWidget):
         self.file_error.hide()
         self.rebuilding = True; self.files.clear()
         data = self.current; editable = bool(data and data[0] != 'temporary')
+        if data and data[0] == FAVORITES_ID: self.sync_favorites()
         self.file_footer.setVisible(editable)
         self.refresh_button.setEnabled(editable)
         self.add_button.setEnabled(editable); self.remove_button.setEnabled(editable)
@@ -404,10 +460,12 @@ class PlaylistPanel(QWidget):
             record = next((r for r in self.temporary if r['id'] == data[1]), None)
             if record: paths = self.temporary_paths(record)
         for path in paths:
-            item = QListWidgetItem(icon('film'), Path(path).name); item.setData(Qt.ItemDataRole.UserRole, path)
-            set_preview(item,dict(path=path))
+            source = Path(path)
+            title = source.name if os.path.isfile(path) else source.name + ' — ' + tr('Introuvable')
+            item = QListWidgetItem(icon('film'), title); item.setData(Qt.ItemDataRole.UserRole, path)
+            video = data[0] == FAVORITES_ID or source.suffix.lower() in VIDEO_EXTENSIONS
+            set_preview(item, dict(path=path, has_video=video))
             item.setToolTip(path); self.files.addItem(item)
-            if not Path(path).is_file(): item.setText(item.text() + ' — ' + tr('Introuvable'))
         self.empty_files.setText(tr('Aucun fichier dans ce dossier.') if editable and data[1] else
                                  tr('Aucun fichier dans cette liste.') if data else tr('Sélectionnez un dossier ou une liste.'))
         self.empty_files.refresh()
@@ -613,7 +671,10 @@ class PlaylistPanel(QWidget):
         if not item or self.w.job or not self.current: return
         if not item.isSelected(): self.files.setCurrentItem(item)
         menu = QMenu(self)
-        menu.addAction(tr('Retirer de la liste'), self.remove_files)
+        menu.aboutToHide.connect(menu.deleteLater)
+        if self.current[0] != FAVORITES_ID:
+            menu.addAction(tr('Retirer de la liste'), self.remove_files)
+        self.favorite_menu(menu, self.files)
         if self.current[0]=='temporary':
             menu.exec(self.files.mapToGlobal(point)); return
         if len(self.files.selectedItems()) == 1: menu.addAction(tr('Remplacer le chemin…'), self.relocate_file)
@@ -647,6 +708,9 @@ class PlaylistPanel(QWidget):
         data = self.current
         if not data: return
         menu = QMenu(self); menu.addAction(tr('Ouvrir'), self.open_current).setEnabled(self.open_button.isEnabled())
+        if data[0] == FAVORITES_ID:
+            menu.exec(self.tree.mapToGlobal(point))
+            return
         menu.addAction(tr('Renommer la liste…'), self.rename)
         if data[0] != 'temporary':
             menu.addAction(tr('Retirer de la bibliothèque'), self.remove_selected_entries)
@@ -655,7 +719,7 @@ class PlaylistPanel(QWidget):
         menu.exec(self.tree.mapToGlobal(point))
 
     def rename(self):
-        if not self.current or self.w.job: return
+        if not self.current or self.w.job or self.current[0] == FAVORITES_ID: return
         identity, folder = self.current
         item = self.tree.currentItem()
         name, ok = QInputDialog.getText(self, tr('Renommer la liste'), tr('Nom'), text=item.text(0))
@@ -677,7 +741,8 @@ class PlaylistPanel(QWidget):
 
     def remove_selected_entries(self):
         if self.w.job: return
-        items=[item for item in self.tree.selectedItems() if item.data(0,Qt.UserRole)]
+        items=[item for item in self.tree.selectedItems()
+               if item.data(0,Qt.UserRole) and item is not self.favorites_node]
         if not items: return
         nodes=[item.data(0,Qt.UserRole) for item in items]
         saved=[node for node in nodes if node[0]!='temporary']

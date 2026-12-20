@@ -124,7 +124,7 @@ def test_library_removal_is_reference_only(application, tmp_path, monkeypatch):
     def choose_remove(menu, point):
         actions = [a for a in menu.actions() if not a.isSeparator()]
         if menu.parent() is panel and actions[0].text() == tr('Retirer de la liste'):
-            allowed = ['Retirer de la liste', 'Remplacer le chemin…', 'Afficher dans l’explorateur']
+            allowed = ['Retirer de la liste', 'Ajouter aux favoris', 'Retirer des favoris', 'Remplacer le chemin…', 'Afficher dans l’explorateur']
         else:
             allowed = ['Ouvrir', 'Renommer la liste…', 'Retirer de la bibliothèque', 'Actualiser']
         assert {a.text() for a in actions} <= {tr(s) for s in allowed}

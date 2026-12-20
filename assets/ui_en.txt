@@ -996,6 +996,9 @@ Copier l’image de l’aperçu => Copy preview image
 Image de l’aperçu copiée. => Preview image copied.
 Formes => Shapes
 Cadrage => Framing
+Vidéos favorites => Favorite videos
+Ajouter aux favoris => Add to favorites
+Retirer des favoris => Remove from favorites
 Ajouter ce dossier aux favoris => Add this folder to favorites
 Retirer ce dossier des favoris => Remove this folder from favorites
 

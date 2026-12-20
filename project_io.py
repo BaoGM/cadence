@@ -34,9 +34,27 @@ def read_object(path, limit=SETTINGS_BYTES, error='Fichier trop volumineux.'):
     return data
 
 
+def compact_json_chunks(data):
+    # iterencode produces tiny tokens. Aggregate them without buffering a whole project.
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
+    pieces = []
+    size = 0
+    for token in encoder.iterencode(data):
+        size += len(token)
+        if size >= 65536:
+            if pieces:
+                yield ''.join(pieces)
+                pieces.clear()
+            yield token
+            size = 0
+        else:
+            pieces.append(token)
+    if pieces:
+        yield ''.join(pieces)
+
+
 def write_project(path, data):
-    chunks = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).iterencode(data)
-    write_json_chunks(path, chunks, PROJECT_BYTES, 'Fichier de projet trop volumineux.')
+    write_json_chunks(path, compact_json_chunks(data), PROJECT_BYTES, 'Fichier de projet trop volumineux.')
 
 
 def write_json_chunks(path, chunks, size_limit, error, *, durable=False):

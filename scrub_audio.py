@@ -49,9 +49,10 @@ class ScrubAudio(QObject):
     def request(self,state,media,fps,frame):
         if not self.enabled or not self.volume or not state.length or not 0<=frame<=state.length: self.stop(); return
         frame=min(frame,state.length-1)
-        tracks=tuple(t.audible for t in state.tracks)
-        paths=tuple((key,media.get(key,{}).get('audio')) for key in sorted({s.media for track in tracks for s in track if s.media is not None and not s.muted}))
-        signature=(tracks,fps,paths); request=(signature,frame)
+        tracks = tuple(t for t in state.tracks if t.info.audio_enabled)
+        paths = tuple((key,media.get(key,{}).get('audio')) for track in tracks for key in track.audible_keys)
+        signature = (tuple(t.audio for t in tracks), fps, state.length, paths)
+        request=(signature,frame)
         if request==self.last_request and (self.pending is not None or time.monotonic()-self.last_played<.08): return
         self.last_request=request; self.pending=(state,media,fps,frame,signature)
         if not self.timer.isActive(): self.timer.start(max(0,math.ceil((.04-(time.monotonic()-self.last_played))*1000)))

@@ -4,8 +4,7 @@ from PySide6.QtGui import QColor
 from typing import NamedTuple
 
 from clip_trim import ClipTrim
-from model import MediaTrack, Segment
-from timeline_index import SegmentIndex
+from model import MediaTrack, Segment, segment_index
 
 
 class TrimFrame(NamedTuple):
@@ -48,11 +47,8 @@ class TimelineTrim:
             else:
                 lane, height = 'video', video_height - 6
         segments = track.segments if lane == 'video' else track.audio
-        key = track.info.id, lane
-        if key not in t.track_indices:
-            t.track_indices[key] = SegmentIndex()
         best = None
-        for index, at, segment in t.track_indices[key].visible(segments, t.raw_frame(x - self.grip), t.raw_frame(x + self.grip)):
+        for index, at, segment in segment_index.visible(segments, t.raw_frame(x - self.grip), t.raw_frame(x + self.grip)):
             if segment.media is None:
                 continue
             begin, end = t.x_for(at), t.x_for(at + segment.length)
@@ -69,20 +65,12 @@ class TimelineTrim:
                     best = priority, (track, lane, index, left, top, height, boundary)
         return best[1] if best is not None else None
 
-    def show_frame(self, track, segment, boundary, left, force=False):
+    def show_frame(self, track, segment, boundary, left):
         frame = TrimFrame(track, segment, max(0, boundary if left else boundary - 1),
                           segment.source_frame(0 if left else segment.length - 1))
-        if force or self.frame != frame or self.timeline.state.position != frame.position:
+        if self.frame != frame:
             self.frame = frame
             self.timeline.trimPreviewChanged.emit(frame)
-
-    def hover(self, hit):
-        if hit:
-            track, lane, index, left, _, _, x = hit
-            segment = (track.segments if lane == 'video' else track.audio)[index]
-            self.show_frame(track, segment, round(self.timeline.raw_frame(x)), left)
-        elif self.frame is not None:
-            self.clear_preview()
 
     def clear_preview(self, redraw=True):
         self.preview_track = None
@@ -113,7 +101,7 @@ class TimelineTrim:
         t.gesture = 'trim'
         t.selection_track = lane
         t.setCursor(Qt.SizeHorCursor)
-        self.show_frame(track, self.plan.edge.segments[index], self.plan.boundary, left, force=True)
+        self.show_frame(track, self.plan.edge.segments[index], self.plan.boundary, left)
         event.accept()
         return True
 

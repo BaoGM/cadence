@@ -12,12 +12,16 @@ from pathlib import Path
 from track_edits import selected_tracks
 from drawing import DrawingKey, load_keys, slice_keys, remove_key_range, relocate_keys, resize_key
 from timeline_annotations import Annotations
+from timeline_index import SegmentIndex
 from diagnostics import trace
 
 RATE = 48000
 CHANNELS = 2
 SAMPLE_BYTES = 4
 MAX_MEDIA_TRACKS = 5
+
+# One index per video and audio lane, independent of the number of undo steps.
+segment_index = SegmentIndex(2 * MAX_MEDIA_TRACKS)
 
 # Accept a direct version link, never credentials, tracking parameters or an arbitrary redirect.
 _FLOW_LINK = re.compile(
@@ -122,12 +126,23 @@ class MediaTrack:
     @property
     def audible(self): return self.audio if self.info.audio_enabled else tuple(replace(s,muted=True) for s in self.audio)
 
+    def clip_at(self, frame, *, audio=False):
+        return clip_at(self.audio if audio else self.segments, frame)
+
+    @property
+    def audible_keys(self):
+        return segment_index.get(self.audio).audible_keys
+
+    @property
+    def video_keys(self):
+        return segment_index.get(self.segments).sources
+
     @cached_property
-    def video_length(self): return sum(s.length for s in self.segments)
+    def video_length(self): return segment_index.length(self.segments)
 
     @cached_property
     def audio_length(self):
-        return self.video_length if self.audio_segments is None else sum(s.length for s in self.audio_segments)
+        return self.video_length if self.audio_segments is None else segment_index.length(self.audio_segments)
 
     @property
     def length(self): return max(self.video_length, self.audio_length)
@@ -196,6 +211,14 @@ class State:
         first=MediaTrack(self.track_info,self.segments,self.audio_segments,self.exposure,self.flip_h,self.flip_v)
         return (first,self.second_track,*self.extra_tracks) if self.second_track is not None else (first,)
 
+    def at_position(self, position):
+        # Navigation changes only the playhead. Keep track indexes off the serialized state.
+        if position == self.position:
+            return self
+        moved = replace(self, position=position)
+        object.__setattr__(moved, 'tracks', self.tracks)
+        return moved
+
     @property
     def all_segments(self): return tuple(seg for track in self.tracks for seg in track.segments+track.audio)
 
@@ -262,6 +285,14 @@ def compact(segments):
 
 
 def clip_at(segments, frame):
+    if frame < 0:
+        return None
+    if isinstance(segments, tuple) and len(segments) >= 16:
+        ends = segment_index.get(segments).ends
+        index = bisect_right(ends, frame)
+        if index < len(segments):
+            return index, ends[index-1] if index else 0, segments[index]
+        return None
     at = 0
     for index, seg in enumerate(segments):
         stop = at + seg.length
@@ -554,8 +585,13 @@ class Document:
             new=replace(new,selected_clips=())
         markers={f for f in new.frame_markers if 0<=f<new.length}
         notes=tuple((f,min(duration,new.length-f),text) for f,duration,text in new.marker_notes if f in markers and (text or min(duration,new.length-f)>1))
-        new=replace(new,marker_styles=tuple((f,runs) for f,runs in new.marker_styles if f in markers),
-                    frame_markers=tuple(sorted(markers)),marker_names=tuple((f,name) for f,name in new.marker_names if f in markers),marker_notes=notes)
+        normalized = dict(frame_markers=tuple(sorted(markers)), marker_notes=notes,
+                          marker_styles=tuple((f,runs) for f,runs in new.marker_styles if f in markers),
+                          marker_names=tuple((f,name) for f,name in new.marker_names if f in markers))
+        # Unchanged tuples are shared by the history and the comments panel.
+        changes = {name: value for name,value in normalized.items() if value != getattr(new, name)}
+        if changes:
+            new = replace(new, **changes)
         if new.position>new.length: new=replace(new,position=max(0,new.length-1))
         if new.selection and new.selection[1]>new.length:
             a,b=new.selection; new=replace(new,selection=(a,new.length) if a<new.length else None)

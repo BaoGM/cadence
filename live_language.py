@@ -77,6 +77,9 @@ def retranslate(window, wanted):
     for index in range(panel.tree.topLevelItemCount()):
         item=panel.tree.topLevelItem(index)
         item.setText(0,translated(item.text(0)))
+    if panel.favorites_node and panel.tree.currentItem() is panel.favorites_node:
+        panel.folder_label.setText(panel.favorites_node.text(0))
+        panel.folder_label.setToolTip(panel.folder_label.text())
     count=panel.files.count()
     panel.folder_count.setText(f"{count} {ui_text.tr('fichier' if count==1 else 'fichiers')}")
     # Rebuild duration, unit and availability labels, preserving row focus and selection.

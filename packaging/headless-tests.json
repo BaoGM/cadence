@@ -94,5 +94,10 @@
   "tests/test_panels245.py",
   "tests/test_pcm246.py",
   "tests/test_timeline_playlist243.py",
-  "tests/test_transport244.py"
+  "tests/test_transport244.py",
+  "tests/test_drawing_layers251.py",
+  "tests/test_drawing_refresh251.py",
+  "tests/test_favorites250.py",
+  "tests/test_library251.py",
+  "tests/test_responsiveness251.py"
 ]

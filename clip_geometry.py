@@ -52,11 +52,9 @@ class GeometryTools(QObject):
     @rect.setter
     def rect(self,value): self.frame.rect=QRectF(value)
     def current(self):
-        at=0
-        for i,s in enumerate(self.w.doc.active_track.segments):
-            if at<=min(self.w.doc.state.position,self.w.doc.state.length-1)<at+s.length: return i,s
-            at+=s.length
-        return None,None
+        state = self.w.doc.state
+        hit = self.w.doc.active_track.clip_at(min(state.position, state.length-1))
+        return (hit[0], hit[2]) if hit else (None, None)
     def sync(self):
         from drawing import active_key
         i,seg=self.current(); st=self.w.doc.state

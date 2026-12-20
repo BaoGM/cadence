@@ -81,6 +81,7 @@ docs/release-notes-2.0.32.txt
 docs/release-notes-2.0.42.txt
 docs/release-notes-2.0.48.txt
 docs/release-notes-2.0.5.txt
+docs/release-notes-2.0.51.txt
 docs/release-notes-2.0.6.txt
 drag.py
 draw_fonts.py
@@ -240,12 +241,15 @@ tests/test_dialogs247.py
 tests/test_drawing.py
 tests/test_drawing170.py
 tests/test_drawing_click237.py
+tests/test_drawing_layers251.py
 tests/test_drawing_preview209.py
 tests/test_drawing_range215.py
+tests/test_drawing_refresh251.py
 tests/test_drawing_transfer1140.py
 tests/test_export115.py
 tests/test_export_markers211.py
 tests/test_export_selection230.py
+tests/test_favorites250.py
 tests/test_features0140.py
 tests/test_features0180.py
 tests/test_features1180.py
@@ -276,6 +280,7 @@ tests/test_interface0150.py
 tests/test_interface1218.py
 tests/test_invert_selection225.py
 tests/test_keys128.py
+tests/test_library251.py
 tests/test_library_sort244.py
 tests/test_library_sort245.py
 tests/test_long_timeline246.py
@@ -316,6 +321,7 @@ tests/test_refinements1170.py
 tests/test_release100.py
 tests/test_release1130.py
 tests/test_render1170.py
+tests/test_responsiveness251.py
 tests/test_reverse215.py
 tests/test_reverse_menu215.py
 tests/test_review_comments.py

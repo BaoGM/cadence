@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import copy
-import json
 import os
 import stat
 from pathlib import Path
@@ -9,13 +8,14 @@ import time
 import unicodedata
 
 from preferences import preference_path
-from project_io import read_object, write_json_chunks
+from project_io import compact_json_chunks, read_object, write_json_chunks
 
 
 VIDEO_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.mpg', '.mpeg', '.mts', '.m2ts', '.wmv', '.gif'}
 LIBRARY_BYTES = 16 * 1024 * 1024
 LIBRARY_LIMIT_ERROR = 'Bibliothèque de listes trop volumineuse.'
 MAX_ENTRIES = 10000
+FAVORITES_ID = 'video-favorites'
 
 
 def canonical(path):
@@ -128,6 +128,8 @@ class PlaylistStore:
                     raise ValueError('Liste de lecture invalide.')
                 if any(not isinstance(item.get(k), str) or not item[k] for k in ('id', 'name')) or item['id'] in ids:
                     raise ValueError('Liste de lecture invalide.')
+                if item['id'] == FAVORITES_ID and (item['kind'] != 'list' or item.get('root')):
+                    raise ValueError('Liste de lecture invalide.')
                 ids.add(item['id'])
                 if item['kind'] == 'list': self.validate_paths(item.get('files'))
                 else:
@@ -159,9 +161,8 @@ class PlaylistStore:
         payload = dict(format='cadence-playlists', version=1, entries=entries,
                        sort_mode=file_order[0], descending=file_order[1],
                        tree_sort_mode=tree_order[0], tree_descending=tree_order[1])
-        chunks = json.JSONEncoder(ensure_ascii=False, separators=(',', ':')).iterencode(payload)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        write_json_chunks(self.path, chunks, LIBRARY_BYTES, LIBRARY_LIMIT_ERROR)
+        write_json_chunks(self.path, compact_json_chunks(payload), LIBRARY_BYTES, LIBRARY_LIMIT_ERROR)
         self.entries = entries
         self.file_order, self.tree_order = file_order, tree_order
 
@@ -198,9 +199,10 @@ class PlaylistStore:
         return entry['id']
 
     def update(self, identity, operation):
-        entries = copy.deepcopy(self.entries)
-        item = next(item for item in entries if item['id'] == identity)
-        operation(item); self.commit(entries)
+        previous = self.entry(identity)
+        updated = copy.deepcopy(previous)
+        operation(updated)
+        self.commit([updated if item is previous else item for item in self.entries])
 
     def folder_name(self, identity, folder):
         item = self.entry(identity)
@@ -222,12 +224,13 @@ class PlaylistStore:
         folders={}
         for identity,folder in nodes:
             folders.setdefault(identity,[]).append(folder)
-        entries=copy.deepcopy(self.entries)
         remaining=[]
-        for entry in entries:
+        for entry in self.entries:
             selected=folders.get(entry['id'],())
             if any(not folder or path_key(folder)==path_key(entry['root']) for folder in selected):
                 continue
+            if selected:
+                entry=copy.deepcopy(entry)
             for folder in selected:
                 parent=canonical(Path(folder).parent)
                 record=entry['folders'].setdefault(parent,dict(files=[],excluded=[]))
@@ -278,6 +281,34 @@ class PlaylistStore:
                 if path_key(directory) not in hidden:
                     item['folders'].setdefault(directory, dict(files=[], excluded=[], added=now))
         self.update(identity, operation)
+
+    def favorites(self):
+        return next((entry for entry in self.entries if entry['id'] == FAVORITES_ID), None)
+
+    def set_favorites(self, paths, enabled):
+        # Keep the original media paths, including temporarily offline sources.
+        entry = self.favorites()
+        current = entry['files'] if entry else []
+        files = {path_key(p): p for p in current}
+        for path in paths:
+            key = path_key(path)
+            if enabled:
+                files.setdefault(key, os.path.abspath(path))
+            else:
+                files.pop(key, None)
+        updated = list(files.values())
+        if current == updated:
+            return False
+        now = timestamp()
+        if entry:
+            record = entry.copy()
+            replace_files(record, updated, now)
+            self.commit([record if item is entry else item for item in self.entries])
+        else:
+            record = dict(id=FAVORITES_ID, name='Vidéos favorites', kind='list', added=now, files=[])
+            replace_files(record, updated, now)
+            self.commit(self.entries + [record])
+        return True
 
     def set_files(self, identity, paths, folder=None, removed=()):
         paths = unique_paths(paths)

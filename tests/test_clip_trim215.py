@@ -2,7 +2,8 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 
 from clip_trim import trim_media
@@ -219,6 +220,25 @@ def test_drag_media_edge_commit_once_and_cancel(timeline, side):
     assert doc.undo() and doc.state == original
 
 
+@pytest.mark.parametrize('modifiers', [Qt.NoModifier, Qt.ControlModifier])
+def test_hover_edges_never_move_playhead(timeline, application, modifiers):
+    t, doc = timeline
+    original = doc.state
+    previews, seeks = [], []
+    t.trimPreviewChanged.connect(previews.append)
+    t.seek.connect(seeks.append)
+    for boundary, offset in ((0, 2), (32, -2), (32, 2), (64, -2), (64, 2), (96, -2)):
+        pos = point(t, boundary) + QPoint(offset, 0)
+        event = QMouseEvent(QEvent.Type.MouseMove, QPointF(pos), QPointF(t.mapToGlobal(pos)),
+                            Qt.NoButton, Qt.NoButton, modifiers)
+        application.sendEvent(t, event)
+        assert t.clip_trim.hit(pos) and t.cursor().shape() == Qt.SizeHorCursor
+        assert not previews and not seeks and t.clip_trim.frame is None
+        assert t.state is original and doc.state is original
+    application.sendEvent(t, QEvent(QEvent.Type.Leave))
+    assert not previews and not seeks
+
+
 def test_clip_edge_needs_ctrl_and_preserves_selection_gestures(timeline):
     t, doc = timeline
     edits, previews, tracks, seeks = [], [], [], []
@@ -228,7 +248,7 @@ def test_clip_edge_needs_ctrl_and_preserves_selection_gestures(timeline):
     t.seek.connect(seeks.append)
     start, end = point(t, 32) + QPoint(2, 0), point(t, 40)
     QTest.mouseMove(t, start)
-    assert previews and previews[-1].position == 32
+    assert not previews and not seeks
     QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, start)
     move_pointer(t, end, Qt.ControlModifier)
     QTest.mouseRelease(t, Qt.LeftButton, Qt.ControlModifier, end)
@@ -239,6 +259,7 @@ def test_clip_edge_needs_ctrl_and_preserves_selection_gestures(timeline):
     QTest.mousePress(t, Qt.LeftButton, Qt.ControlModifier, start)
     move_pointer(t, end, Qt.ControlModifier)
     assert t.clip_trim.preview_track is not None
+    assert previews[-1].position == 40
     QTest.keyRelease(t, Qt.Key_Control)
     QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, end)
     assert not t.clip_trim.plan and t.clip_trim.preview_track is None and not edits

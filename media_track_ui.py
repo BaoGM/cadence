@@ -50,6 +50,7 @@ class MediaTrackController:
     def preview_trim_frame(self, sample):
         if self.job or not self.doc.state.length: return
         drag = self.timeline.clip_trim.plan is not None
+        if sample is not None and not drag: return
         if self.transport.running:
             if not drag: return
             self.pause()
@@ -58,9 +59,7 @@ class MediaTrackController:
             self.request_frame()
             return
         state = self.doc.state
-        if not drag:
-            self.doc.state = replace(state, position=sample.position)
-        self.timeline.state = replace(self.doc.state, position=sample.position) if drag else self.doc.state
+        self.timeline.state = replace(state, position=sample.position)
         self.timeline.update()
         self.viewer.position = sample.position
         self.timecode_overlay.set_frame(sample.position, max(state.length, sample.position+1), self.doc.fps)

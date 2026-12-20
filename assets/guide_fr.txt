@@ -1,4 +1,4 @@
-Cadence 2.0.48 - Guide rapide
+Cadence 2.0.51 - Guide rapide
 
 Les exemples de touches correspondent au profil QWERTY d’origine. Les raccourcis actifs de votre disposition, y compris vos personnalisations, figurent à la fin du guide.
 
@@ -56,6 +56,9 @@ Support et suggestions
 Dans Aide > Support, choisissez Problème, Faille ou Suggestion. L’enregistrement local de Ticket.txt, du journal et des fichiers est accessible à tous. Pour envoyer sur GitHub, lancez Cadence en tant qu’administrateur Windows. Vérifiez et corrigez le texte dans Aperçu GitHub. Les problèmes et les suggestions sont publics. Les failles sont transmises en privé. Seul le texte du journal peut être ajouté à l’envoi, en cochant la case à chaque aperçu. Les fichiers restent sur votre ordinateur.
 
 Bibliothèque, médias et références
+Cliquez sur l’étoile à droite d’une vidéo dans Lecture, Médias, Bibliothèque ou Références. Une étoile dorée signale un favori. Pour plusieurs vidéos, sélectionnez-les puis faites un clic droit et choisissez Ajouter aux favoris ou Retirer des favoris.
+Dès le premier ajout, Bibliothèque > Vidéos favorites regroupe vos favoris, même après redémarrage. Le marquage suit le chemin du fichier d’origine dans tous les projets. Retirer un favori conserve la vidéo sur le disque et dans les autres listes.
+
 
 Triez séparément les dossiers et listes, leurs fichiers, les médias et les références. Dans chaque panneau, choisissez l’ordre manuel, le nom, la date d’ajout ou la dernière ouverture et le sens du tri. Les dates inconnues restent en fin de liste. Les montages temporaires conservent leur ordre.
 Dans Médias et Références, la dernière ouverture correspond au double-clic dans le panneau. Le tri est local et conserve le montage et l’ordre de comparaison A/B indiqué par les numéros. Revenez à l’ordre manuel pour réorganiser les références.
@@ -82,7 +85,7 @@ En vue détaillée, glissez un titre ou maintenez Alt et glissez depuis le titre
 
 Double-cliquez sur un titre pour déployer ou replier son audio, ou sur un clip pour sélectionner sa durée. Maj + double-clic sélectionne toute la piste. Ctrl + double-clic ajoute ou retire un clip. Ctrl + Maj + double-clic étend la sélection depuis le dernier clip choisi jusqu’au clip visé, inclus. Sans sélection préalable, la plage part de la tête de lecture. La lecture et les commandes de montage respectent les sélections discontinues.
 
-Survolez un bord du clip pour voir sa première ou sa dernière image. Maintenez Ctrl et tirez ce bord pour masquer ou retrouver des images, même entre deux clips. En tirant le bord gauche, l’espace dégagé reste visible jusqu’au relâchement, puis les clips se rejoignent. Le menu Montage de l’en-tête vidéo regroupe les réglages de liaison et de copie. Sous la couleur du crayon, les boutons Dessin et Commentaires ouvrent le panneau correspondant. Recliquez sur le bouton actif pour le fermer.
+Survolez un bord de clip pour repérer la poignée sans déplacer la tête de lecture. Maintenez Ctrl et faites glisser le bord pour prévisualiser le rognage et masquer ou retrouver des images, même entre deux clips. En tirant le bord gauche, l’espace dégagé reste visible jusqu’au relâchement, puis les clips se rejoignent. Le menu Montage de l’en-tête vidéo regroupe les réglages de liaison et de copie. Sous la couleur du crayon, les boutons Dessin et Commentaires ouvrent le panneau correspondant. Recliquez sur le bouton actif pour le fermer.
 
 Lorsque l’audio et la vidéo sont déliés, la voie la plus longue continue seule. La sauvegarde d’un tel montage avec des durées différentes sur la même piste nécessite Cadence 2.0.16 ou une version compatible pour sa réouverture.
 

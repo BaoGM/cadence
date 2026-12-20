@@ -426,16 +426,39 @@ class DrawController(QObject):
         if self.stroke and (st.position!=self.stroke_frame or st.drawings is not self.stroke_keys): self.cancel()
         selection=st.selection
         self.scope.setText(tr(f'Plage active : {selection[0]} → {selection[1]-1}' if selection else f'Image courante : {st.position}'))
-        source=getattr(self,'list_source',None)
-        signature=self.list_signature if source is st.drawings else tuple((k.start,k.end,len(k.marks)) for k in st.drawings)
-        self.list_source=st.drawings
-        if signature!=self.list_signature:
-            selected={item.data(Qt.ItemDataRole.UserRole) for item in self.keys.selectedItems()}
-            self.keys.clear()
-            for k in st.drawings:
-                item=QListWidgetItem(tr(f'◆ {k.start}'+(f' → {k.end-1}' if k.end>k.start+1 else '')+f' · {len(k.marks)} éléments')); item.setData(Qt.ItemDataRole.UserRole,k.start); self.keys.addItem(tr(item)); item.setSelected(k.start in selected)
-            self.list_signature=signature
+        if getattr(self,'list_source',None) is not st.drawings:
+            self.refresh_keys(st.drawings)
         self.viewer.update()
+
+    def refresh_keys(self,drawings):
+        signature=tuple((k.start,k.end,len(k.marks)) for k in drawings)
+        self.list_source=drawings
+        if signature==self.list_signature: return
+        old=self.list_signature or ()
+        selected={item.data(Qt.ItemDataRole.UserRole) for item in self.keys.selectedItems()}
+        if self.list_signature is None: self.keys.clear()
+        # A stroke, insertion or split usually changes only one short run of rows.
+        first=0
+        shared=min(len(old),len(signature))
+        while first<shared and old[first]==signature[first]: first+=1
+        tail=0
+        while first+tail<shared and old[-1-tail]==signature[-1-tail]: tail+=1
+        end=len(signature)-tail
+        if len(old)>len(signature): self.keys.model().removeRows(end,len(old)-len(signature))
+        elements=tr('éléments')
+        element=elements.removesuffix('s')
+        for i in range(first,end):
+            start,stop,count=signature[i]
+            label=f'◆ {start}'+(f' → {stop-1}' if stop>start+1 else '')+f' · {count} {element if count==1 else elements}'
+            if i<len(old)-tail:
+                item=self.keys.item(i)
+                item.setText(label)
+            else:
+                item=QListWidgetItem(label)
+                self.keys.insertItem(i,item)
+            item.setData(Qt.ItemDataRole.UserRole,start)
+            item.setSelected(start in selected)
+        self.list_signature=signature
     def target(self):
         st=self.win.doc.state; key=active_key(st.drawings,st.position)
         if st.selection: a,b=st.selection
@@ -682,27 +705,32 @@ class DrawController(QObject):
         rect=self.a_rect(size)
         if rect is None: return
         st=self.win.doc.state; keys=st.drawings; frame=st.position
-        if adornments and self.text_editor and self.text_editor.hidden_key:
-            keys=put_key(keys,self.text_editor.hidden_key)
-        if self.selection.preview: keys=put_key(keys,self.selection.preview)
-        if self.stroke: keys=put_key(keys,replace(self.stroke_key,marks=self.stroke_key.marks+(self.stroke,)))
         before=after=0
         if self.onion.isChecked() and self.ghost.value()>0:
             before=self.before.value(); after=self.after.value()
         from drawing import nearby_keys
+        previews=[]
+        if adornments and self.text_editor and self.text_editor.hidden_key:
+            previews.append(self.text_editor.hidden_key)
+        if self.selection.preview: previews.append(self.selection.preview)
+        if self.stroke: previews.append(replace(self.stroke_key,marks=self.stroke_key.marks+(self.stroke,)))
+        if previews:
+            # Only the current frame and its onion range can contribute to the preview.
+            keys=tuple(nearby_keys(keys,frame,before,after))
+            for preview in previews: keys=put_key(keys,preview)
         nearby=tuple(key for key in nearby_keys(keys,frame,before,after) if key.marks)
         active=active_key(keys,frame)
         phase=frame if any(key is not active for key in nearby) else None
         width,height=v.rgb.shape[1],v.rgb.shape[0]; signature=(id(st.drawings),id(active),phase,id(self.stroke),width,height,before,after,self.ghost.value(),v.flip_h,v.flip_v)
         if accelerated:
             from drawing_gpu import paint_layers
-            self.raster_cache.retain(keys)
+            self.raster_cache.retain(st.drawings,previews)
             paint_layers(painter,rect,keys,frame,width,height,before,after,self.ghost.value()/100,self.raster_cache,v.flip_h,v.flip_v,layer_draw)
         elif not nearby:
             self.cache=None
-            if not keys: self.raster_cache.clear()
+            if not st.drawings: self.raster_cache.clear()
         elif self.cache is None or self.cache[0]!=signature:
-            self.raster_cache.retain(keys)
+            self.raster_cache.retain(st.drawings,previews)
             origin,image=render_layer(keys,frame,width,height,before,after,self.ghost.value()/100,cache=self.raster_cache,region=True)
             if v.flip_h or v.flip_v:
                 origin=(width-origin[0]-image.width() if v.flip_h else origin[0],height-origin[1]-image.height() if v.flip_v else origin[1])

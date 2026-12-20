@@ -3,7 +3,7 @@ from __future__ import annotations
 import time as _startup_time
 _STARTUP=_startup_time.perf_counter()
 import sys
-VERSION='2.0.48'
+VERSION='2.0.51'
 if __name__=='__main__' and getattr(sys,'frozen',False) and not any(arg.startswith('--self-test') for arg in sys.argv):
     from pathlib import Path
     if sys.argv[1:2] in (['--prepare-user-update'],['--probe-user-update']):
@@ -64,7 +64,7 @@ from PySide6.QtCore import Qt, QTimer, QSignalBlocker, QUrl, QSettings
 from PySide6.QtGui import QAction, QKeySequence, QDesktopServices, QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCheckBox, QFileDialog, QMessageBox, QProgressDialog, QLineEdit, QAbstractSpinBox, QScrollArea, QInputDialog, QDockWidget, QListWidget, QListWidgetItem, QTabWidget, QMenu, QScrollBar, QAbstractItemView, QToolButton, QDialog, QTextBrowser, QDialogButtonBox, QToolBar
 logging.info('Startup Qt imports cumulative: %.3fs',_startup_time.perf_counter()-_STARTUP)
-from model import Document, locate
+from model import Document, segment_index
 from media import prepare_batch, prepare_media, validate_media, export_video, cache_root, Cancelled, display_waveform
 from engine import Task, Decoder, Transport
 from widgets import Viewer, Timeline, ScrubDoubleSpinBox, VolumeBars, TransportButton, accept_file_copy
@@ -314,7 +314,10 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         scroll_row.addWidget(self.timeline_scroll)
         lower_layout.addWidget(self.timeline_scroll_slot)
         self.timeline_panel=lower
-        self.build_library(); self.make_panels_movable(); self.build_comparison(); self.drawing=DrawController(self)
+        self.build_library(); self.make_panels_movable(); self.build_comparison()
+        self.playlists_panel.bind_favorites(self.playlist, self.media_list, self.playlists_panel.files,
+                                            self.reference_list, self.track_ref_readout)
+        self.drawing=DrawController(self)
         from media_source_drop import PanelFileDrops
         self.panel_file_drops=PanelFileDrops(self)
         from clip_geometry import GeometryTools
@@ -549,7 +552,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         from media_source_drop import MediaSourceDrops, MediaSources
         from timeline_thumbnails import ClipThumbnails
         self.source_previews=ClipThumbnails(self,repaint=False)
-        self.playlist=QListWidget(); self.media_list=MediaSources()
+        self.playlist=QListWidget(); self.playlist.setUniformItemSizes(True); self.media_list=MediaSources()
         self.media_source_drops=MediaSourceDrops(self)
         for listing,tab,heading in ((self.playlist,'Lecture','Ordre de lecture'),(self.media_list,'Médias','Sources du montage')):
             page=QWidget(); page.setObjectName('studioPage')
@@ -614,6 +617,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         menu=QMenu(listing)
         if listing is self.media_list:
             self.media_source_drops.track_menu(menu)
+        self.playlists_panel.favorite_menu(menu, listing)
         menu.addAction(tr('Supprimer'),self.remove_library_media)
         menu.addSeparator(); cadence=menu.addAction(tr('Changer la cadence…'))
         if listing is self.media_list:
@@ -669,40 +673,40 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if changed: self.refresh(); self.request_frame()
 
     def refresh_library(self):
-        from library_style import icon,media_details,set_preview,TITLE_ROLE,DETAIL_ROLE,SYMBOL_ROLE,MEDIA_ROLE
-        track=self.doc.active_track
-        signature=(self.doc.drawing_transfer_id,self.doc.state.tracks,self.doc.active_track_id,self.doc.state.retained_sources)
-        if signature==self.library_signature: return
-        self.library_signature=signature; self.playlist.clear(); self.media_list.clear(); at=0
-        from model import slice_segments
-        rows=track.segments
-        if track.audio_length>track.video_length:
-            rows+=slice_segments(track.audio,track.video_length,track.audio_length)
-        for i,seg in enumerate(rows):
-            key=seg.media if seg.media is not None else locate(track.audio,at)[0]
-            name=self.doc.media.get(key,{}).get('name','N/A')
-            item=QListWidgetItem(f'{i+1}. {name} · {seg.length} '+tr('images')); item.setData(Qt.ItemDataRole.UserRole,(at,at+seg.length))
-            media=self.doc.media.get(key,{})
-            item.setData(MEDIA_ROLE,key); item.setData(TITLE_ROLE,name)
-            from time_warp import video_sample
-            set_preview(item,*video_sample(media,seg,seg.source_frame(0)))
-            item.setData(SYMBOL_ROLE,'film' if media.get('has_video',True) else 'wave')
-            millis=round(at*1000/self.doc.fps)
-            stamp=f'{millis//3600000:02}:{millis//60000%60:02}:{millis//1000%60:02}.{millis%1000:03}'
-            item.setData(DETAIL_ROLE,stamp+' · '+f'{float(self.doc.fps):g} '+tr('i/s'))
-            item.setToolTip(item.text()); self.playlist.addItem(item); at+=seg.length
+        from library_style import icon, media_details, set_preview, preview_data, playback_rows, update_playback_rows, SYMBOL_ROLE
         from source_order import SourceItem
-        self.media_sort.begin_rows()
-        keys=list(self.doc.state.source_keys)
-        keys.sort(key=lambda key:not self.doc.media[key].get('has_video',True))
+        track = self.doc.active_track
+        state = self.doc.state
+        context = (self.doc.drawing_transfer_id, self.doc.active_track_id, self.doc.fps)
+        signature = (context, state.tracks, state.retained_sources)
+        if signature == self.library_signature:
+            return
+        reset = self.library_signature is None or self.library_signature[0] != context
+        rows = tuple(playback_rows(track, self.doc.media))
+        update_playback_rows(self.playlist, rows, None if reset else self._playback_rows, self.doc.fps)
+        self._playback_rows = rows
+        keys = sorted(state.source_keys, key=lambda key: not self.doc.media[key].get('has_video',True))
+        sources = []
         for key in keys:
-            media=self.doc.media[key]; details=media_details(media)
-            item=SourceItem(icon('film' if media.get('has_video', True) else 'wave'),media['name']+('\n'+details if details else ''))
-            set_preview(item,media)
-            item.setData(SYMBOL_ROLE,'film' if media.get('has_video',True) else 'wave')
-            item.setToolTip(media['path']); item.setData(Qt.ItemDataRole.UserRole,key); self.media_sort.register(item,media)
-        self.media_sort.apply()
-        self.playlist_count.setText(str(self.playlist.count())); self.media_count.setText(str(self.media_list.count()))
+            media = self.doc.media[key]
+            symbol = 'film' if media.get('has_video', True) else 'wave'
+            sources.append((key,media['name'],media['path'],symbol,media_details(media),preview_data(media)))
+        if reset or self._media_rows != sources:
+            self.media_list.clear()
+            self.media_sort.begin_rows()
+            for key, name, path, symbol, details, _ in sources:
+                media = self.doc.media[key]
+                item = SourceItem(icon(symbol),name+('\n'+details if details else ''))
+                set_preview(item,media)
+                item.setData(SYMBOL_ROLE,symbol)
+                item.setToolTip(path)
+                item.setData(Qt.ItemDataRole.UserRole,key)
+                self.media_sort.register(item,media)
+            self.media_sort.apply()
+            self._media_rows = sources
+        self.playlist_count.setText(str(self.playlist.count()))
+        self.media_count.setText(str(self.media_list.count()))
+        self.library_signature = signature
     def play_list_item(self,item):
         a,b=item.data(Qt.ItemDataRole.UserRole); self.seek(a); self.select(a,b); self.toggle_play()
     def seek_media(self,item):
@@ -1007,6 +1011,8 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         self.drawing.cancel(); self.timeline.selection_track='video'
         changing_doc=doc is not self.doc
         if changing_doc:
+            segment_index.clear()
+            self.library_signature=None
             self.decoder.release_sources()
             self.reference_decoder.release_sources()
             doc.clear_clipboard()
@@ -1039,10 +1045,9 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
                 if state is self.doc.state and not self.transport.running: self.toggle_play()
     def prioritize_audio(self,frame):
         if not self.audio_jobs.pending: return
-        from model import clip_at
         for track in self.doc.state.tracks:
             if not track.info.audio_enabled: continue
-            hit=clip_at(track.audio,frame)
+            hit=track.clip_at(frame, audio=True)
             if not hit or hit[2].muted: continue
             source=self.doc.media.get(hit[2].media,{})
             path=source.get('audio')
@@ -1136,10 +1141,11 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         tracks=(active,)+tuple(t for t in self.doc.state.tracks if t.info.id!=active.info.id)
         media=None
         for track in tracks:
-            for segments in (track.segments,track.audio):
-                if not 0<=frame<sum(s.length for s in segments): continue
-                media=self.doc.media.get(locate(segments,frame)[0])
-                if media is not None: break
+            hit = track.clip_at(frame)
+            media = self.doc.media.get(hit[2].media) if hit else None
+            if media is None and track.audio is not track.segments:
+                hit = track.clip_at(frame, audio=True)
+                media = self.doc.media.get(hit[2].media) if hit else None
             if media is not None: break
         text=f'{media["width"]} × {media["height"]} · {float(self.doc.fps):.3f} i/s' if media and media.get('has_video',True) else tr('Audio') if media else '-'
         if self.media_info.text()!=text: self.media_info.setText(tr(text))
@@ -1163,19 +1169,17 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
                 identities={t.info.id for t in self.doc.state.tracks if t.info.id!=reference}
             self.decoder.request_layers(self.token,frame_layers(self.doc.state,self.doc.media,frame,identities),canvas_size(self.doc.state,self.doc.media))
             return
-        key,idx=locate(self.doc.state.segments,frame)
+        hit = self.doc.state.tracks[0].clip_at(frame)
         self.token+=1; self.display_frame=frame; self.prepare_reference_frame(frame)
-        offset=0; muted=False; segment_number=0
-        for segment_number,seg in enumerate(self.doc.state.segments):
-            if offset<=frame<offset+seg.length: muted=seg.muted; break
-            offset+=seg.length
-        if key is None or muted:
+        if hit is None or hit[2].media is None or hit[2].muted:
             first=next((m for m in self.doc.media.values() if m.get('has_video',True)),{'width':1280,'height':720}); w=640; h=max(2,round(w*first['height']/first['width']))
             self.frame_ready(self.token,np.zeros((h,w,3),dtype=np.uint8))
         else:
             from media import prefetch_frames
             from time_warp import video_sample
-            info=self.doc.media[key]
+            segment_number, offset, seg = hit
+            idx = seg.source_frame(frame - offset)
+            info = self.doc.media[seg.media]
             ahead=prefetch_frames(info,idx,seg.start,seg.end,self.frame_cache.budget,backward=not self.transport.running,reverse=seg.reversed)
             if seg.warp:
                 ahead=[video_sample(info,seg,i) for _,i in ahead]
@@ -1192,7 +1196,8 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if token==self.token: self.pause(); self.notify('Décodage : '+msg)
     def seek(self,index,audition=False):
         if self.job: return
-        self.pause(stop_scrub=not audition); self.play_completed=False; self.doc.state=replace(self.doc.state,position=max(0,min(int(index),self.doc.state.length)))
+        self.pause(stop_scrub=not audition); self.play_completed=False
+        self.doc.state = self.doc.state.at_position(max(0,min(int(index),self.doc.state.length)))
         self.refresh_position(); self.request_frame()
         self.prioritize_audio(self.doc.state.position)
         if audition: self.scrub_audio.request(self.doc.state,self.doc.media,self.doc.fps,self.doc.state.position)
@@ -1214,10 +1219,13 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if resume and document is self.doc and not self.job and not self.transport.running:
             self.toggle_play()
     def timeline_seek(self,index):
-        self.doc.state=replace(self.doc.state,selection=None,selected_clips=(),loop_range=None); self.selection_anchor=None
+        state = self.doc.state
+        if state.selection or state.selected_clips or state.loop_range:
+            self.doc.state=replace(state,selection=None,selected_clips=(),loop_range=None)
+        self.selection_anchor=None
         self.seek(index,audition=True)
     def refresh_position(self):
-        st=self.doc.state; self.timeline.state=st; self.timeline.update(); self.viewer.position=st.position
+        st=self.doc.state; self.timeline.set_playhead(st); self.viewer.position=st.position
         self.timecode_overlay.set_frame(st.position,st.length,self.doc.fps)
         self.update_media_info(min(st.position,max(0,st.length-1)))
     def step(self,amount):
@@ -1446,8 +1454,13 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
             self.preview_stats.pending_ticks+=1
             return
         if frame!=self.doc.state.position or self.display_frame!=frame:
-            self.doc.state=replace(self.doc.state,position=frame)
-            self.timeline.set_document(self.doc.state,self.doc.media,self.doc.fps); self.viewer.position=frame
+            previous = self.doc.state
+            self.doc.state = previous.at_position(frame)
+            if self.timeline.state is previous and not self.timeline.clip_preview.phase:
+                self.timeline.set_playhead(self.doc.state)
+            else:
+                self.timeline.set_document(self.doc.state,self.doc.media,self.doc.fps)
+            self.viewer.position=frame
             self.timecode_overlay.set_frame(frame,self.doc.state.length,self.doc.fps); self.update_media_info(frame); self.request_frame()
         if done:
             self.pause(); self.doc.state=replace(self.doc.state,position=frame); self.refresh(); self.play_completed=True
@@ -1482,6 +1495,7 @@ class MainWindow(WorkspaceDockLayout,MediaTrackController,ComparisonMixin,QMainW
         if self.job:
             self.job.cancel.set(); self.notify('Annulation en cours ; fermez la fenêtre une fois terminée.'); e.ignore(); return
         if not getattr(self,'_update_close_approved',False) and not self.confirm_discard(): e.ignore(); return
+        segment_index.clear()
         self.release_clipboard()
         if hasattr(self,'update_manager'): self.update_manager.stop()
         self.hover_transport.close()

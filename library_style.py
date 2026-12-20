@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from fractions import Fraction
+from functools import lru_cache
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPersistentModelIndex, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QSizePolicy, QSplitter, QSplitterHandle,
+from PySide6.QtWidgets import (QApplication, QToolTip, QHBoxLayout, QLabel, QMenu, QSizePolicy, QSplitter, QSplitterHandle,
                                QStyle, QStyledItemDelegate, QTabBar, QTabWidget, QTreeWidget, QWidget)
 
 import studio_icons
-from ui_text import tr
+from ui_text import language, tr
 
 
 def icon(name, active=False, color=None):
@@ -204,13 +205,20 @@ class LibraryTabs(QTabBar):
                 painter.setBrush(Qt.NoBrush); painter.drawRoundedRect(rect.adjusted(1,1,-2,-2),3,3)
 
 
+@lru_cache(maxsize=64)
+def _media_rate(value, lang):
+    # A language switch must also refresh the unit next to the frame rate.
+    fps = Fraction(value)
+    return fps, f'{float(fps):g} '+tr('i/s') if fps else ''
+
+
 def media_details(media):
     parts = []
     if media.get('has_video', True) and media.get('width') and media.get('height'):
         parts.append(f"{media['width']} × {media['height']}")
-    fps = Fraction(str(media.get('fps') or 0))
+    fps, label = _media_rate(str(media.get('fps') or 0), language())
     if fps and media.get('has_video', True):
-        parts.append(f'{float(fps):g} '+tr('i/s'))
+        parts.append(label)
     if media.get('frames') and fps:
         seconds = int(media['frames'] / fps)
         parts.append(f'{seconds//60}:{seconds%60:02}')
@@ -235,14 +243,75 @@ SYMBOL_ROLE=TITLE_ROLE+2
 POSTER_ROLE=TITLE_ROLE+3
 MEDIA_ROLE=TITLE_ROLE+4
 PREVIEW_ROLE=TITLE_ROLE+5
+VIDEO_PATH_ROLE=TITLE_ROLE+6
+FAVORITE_COUNT_ROLE=TITLE_ROLE+7
 
 
-def set_preview(item,media,frame=0):
-    path=media.get('proxy') or media.get('path')
-    if path and media.get('has_video',True):
+def preview_data(media, frame=0, *, original=None):
+    source = media if original is None else original
+    video = str(source['path']) if source.get('path') and source.get('has_video', True) else None
+    path = media.get('proxy') or media.get('path')
+    key = None
+    if path and media.get('has_video', True):
         key=(path,media.get('size'),media.get('mtime_ns'),media.get('preview_rotation',0),
              frame,frame+1,str(media.get('fps') or 24),str(media.get('direct_start') or 0))
-        item.setData(PREVIEW_ROLE,key)
+    return video, key
+
+
+def set_preview(item, media, frame=0, *, original=None):
+    video, key = preview_data(media, frame, original=original)
+    if video: item.setData(VIDEO_PATH_ROLE, video)
+    if key: item.setData(PREVIEW_ROLE, key)
+
+
+def playback_rows(track, media):
+    from model import slice_segments
+    from time_warp import video_sample
+    segments = track.segments
+    if track.audio_length > track.video_length:
+        segments += slice_segments(track.audio, track.video_length, track.audio_length)
+    at = 0
+    for segment in segments:
+        key = segment.media
+        if key is None:
+            hit = track.clip_at(at, audio=True)
+            if hit: key = hit[2].media
+        source = media.get(key, {})
+        preview = preview_data(*video_sample(source, segment, segment.source_frame(0)), original=source)
+        symbol = 'film' if source.get('has_video', True) else 'wave'
+        yield at, at+segment.length, key, source.get('name','N/A'), symbol, preview
+        at += segment.length
+
+
+def update_playback_rows(listing, rows, previous, fps):
+    # A cut often leaves most rows unchanged. Update all roles of a changed row
+    # together, including clearing its former video preview if it is now audio.
+    if rows == previous and listing.count() == len(rows):
+        return
+    listing.setCurrentRow(-1)
+    listing.clearSelection()
+    model = listing.model()
+    if previous is None or listing.count() != len(previous):
+        listing.clear()
+        previous = ()
+    if len(rows) < len(previous):
+        model.removeRows(len(rows), len(previous)-len(rows))
+    elif len(rows) > len(previous):
+        listing.addItems([''] * (len(rows)-len(previous)))
+    frames = tr('images')
+    rate = f'{float(fps):g} ' + tr('i/s')
+    for i, row in enumerate(rows):
+        if i < len(previous) and previous[i] == row:
+            continue
+        at, end, key, name, symbol, (path, preview) = row
+        title = f'{i+1}. {name} · {end-at} {frames}'
+        millis = round(at*1000/fps)
+        stamp = f'{millis//3600000:02}:{millis//60000%60:02}:{millis//1000%60:02}.{millis%1000:03}'
+        model.setItemData(model.index(i,0), {
+            Qt.DisplayRole:title, Qt.ToolTipRole:title, Qt.UserRole:(at,end), MEDIA_ROLE:key,
+            TITLE_ROLE:name, SYMBOL_ROLE:symbol, DETAIL_ROLE:stamp+' · '+rate,
+            VIDEO_PATH_ROLE:path, PREVIEW_ROLE:preview,
+        })
 
 
 def row_background(painter,rect,state):
@@ -287,13 +356,14 @@ class TreeRows(QStyledItemDelegate):
         selected=self.parent().selectionModel().isSelected(index)
         symbol=index.data(SYMBOL_ROLE)
         if symbol:
-            icon(symbol,selected,color=None if selected or not group else '#9aaabb').paint(
+            icon(symbol,selected,color='#f6c665' if symbol=='favorited' else None if selected or not group else '#9aaabb').paint(
                 painter,QRect(rect.left()+3,rect.center().y()-8,16,16))
         font=QFont(option.font); font.setPixelSize(12)
         painter.setFont(font); painter.setPen(QColor('#e0fbf4' if selected else '#9aaabb' if group else '#e1e8f0'))
         text_rect=rect.adjusted(24,0,-5,0)
         if group:
-            count=str(index.model().rowCount(index))
+            favorites = index.data(FAVORITE_COUNT_ROLE)
+            count = str(index.model().rowCount(index) if favorites is None else favorites)
             painter.drawText(text_rect,Qt.AlignRight|Qt.AlignVCenter,count)
             text_rect.adjust(0,0,-painter.fontMetrics().horizontalAdvance(count)-5,0)
         painter.drawText(text_rect,Qt.AlignLeft|Qt.AlignVCenter,
@@ -323,12 +393,70 @@ class EmptyHint(QLabel):
         return False
 
 
+class FavoriteStars(QObject):
+    width = 26
+
+    def __init__(self, view, panel):
+        super().__init__(view)
+        self.view = view
+        self.panel = panel
+        self.pressed = None
+        view.viewport().installEventFilter(self)
+
+    def paint(self, painter, rect, path):
+        on = self.panel.is_favorite(path)
+        box = QRect(rect.right()-self.width+1, rect.top(), self.width, rect.height())
+        glyph = QRect(0, 0, 17, 17)
+        glyph.moveCenter(box.center())
+        studio_icons.paint_icon(painter, glyph, 'favorited' if on else 'favorite',
+                                '#f6c665' if on else '#93a7b9')
+
+    def hit(self, pos):
+        index = self.view.indexAt(pos)
+        if index.isValid() and pos.x() > self.view.visualRect(index).right() - self.width:
+            return index, index.data(VIDEO_PATH_ROLE)
+        return index, None
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind == QEvent.ToolTip:
+            _, path = self.hit(event.pos())
+            if path:
+                QToolTip.showText(event.globalPos(), self.panel.favorite_label(path), self.view)
+                return True
+        if kind == QEvent.MouseMove and self.pressed is not None:
+            if event.buttons() & Qt.LeftButton:
+                return True
+            self.pressed = None
+        if kind not in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
+            return False
+        if event.button() != Qt.LeftButton:
+            return False
+        pos = event.position().toPoint()
+        index, path = self.hit(pos)
+        previous, self.pressed = self.pressed, None
+        if kind == QEvent.MouseButtonRelease:
+            if previous is None:
+                return False
+            target, origin = previous
+            if path and target == index and (origin-pos).manhattanLength() < QApplication.startDragDistance():
+                self.panel.set_favorites([path], not self.panel.is_favorite(path))
+            return True
+        if not path:
+            return False
+        # The list must never interpret a star click as selection, playback or a drag.
+        if kind == QEvent.MouseButtonPress:
+            self.pressed = QPersistentModelIndex(index), pos
+        return True
+
+
 class SourceRows(QStyledItemDelegate):
     row_height = 34
 
     def __init__(self,parent,ordered=False,thumbnails=None):
         super().__init__(parent)
         self.ordered=ordered
+        self.stars=None
         self.thumbnails=thumbnails
         if thumbnails:
             thumbnails.changed.connect(parent.viewport().update)
@@ -349,8 +477,9 @@ class SourceRows(QStyledItemDelegate):
         detail=index.data(DETAIL_ROLE) or secondary
         left=rect.left()+7
         key=index.data(PREVIEW_ROLE)
+        path = index.data(VIDEO_PATH_ROLE) if self.stars else None
         if self.ordered or key:
-            compact = rect.width()<200
+            compact = rect.width() < 200 + (self.stars.width if path else 0)
             poster=QRect(left,rect.center().y()-10,32,20) if compact else QRect(left,rect.center().y()-13,44,27)
             painter.setPen(Qt.NoPen); painter.setBrush(QColor('#10171d')); painter.drawRoundedRect(poster,3,3)
             if index.data(POSTER_ROLE):
@@ -368,7 +497,9 @@ class SourceRows(QStyledItemDelegate):
         else:
             icon(index.data(SYMBOL_ROLE) or 'film',active).paint(painter,QRect(left,rect.center().y()-8,16,16))
             left+=24
-        room=max(0,rect.right()-left-6)
+        room = max(0, rect.right() - left - (self.stars.width if path else 6))
+        if path:
+            self.stars.paint(painter, rect, path)
         font.setPixelSize(13); painter.setFont(font); painter.setPen(QColor('#e0fbf4' if active else '#e1e8f0'))
         anchor=Qt.AlignLeft|Qt.AlignVCenter
         label=QRect(left,rect.top()+1 if detail else rect.top(),room,19 if detail else rect.height())

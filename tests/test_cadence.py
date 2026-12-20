@@ -779,8 +779,9 @@ def test_library_multiple_selection_and_locked_clean_layout(prepared,monkeypatch
         class SelectionMenu(QMenu):
             def exec(self,*args):
                 assert len(win.playlist.selectedItems())==2
-                assert self.actions()[0].text()=='Supprimer'
-                self.actions()[0].trigger()
+                removal, = (action for action in self.actions() if action.text() == 'Supprimer')
+                assert removal.isEnabled()
+                removal.trigger()
         with monkeypatch.context() as scoped:
             scoped.setattr('app.QMenu',SelectionMenu)
             win.library_context(win.playlist,win.playlist.visualItemRect(win.playlist.item(2)).center())

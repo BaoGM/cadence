@@ -1,4 +1,4 @@
-Cadence 2.0.48 - Quick guide
+Cadence 2.0.51 - Quick guide
 
 The key examples use the original QWERTY profile. The list at the end shows the active shortcuts for your layout, including your custom bindings.
 
@@ -56,6 +56,9 @@ Support and suggestions
 In Help > Support, choose Issue, Vulnerability or Suggestion. Everyone can save Ticket.txt, logs and files locally. To send a report to GitHub, run Cadence as a Windows administrator. Review and edit the details in GitHub preview. Issues and suggestions are public. Vulnerabilities are sent privately. You can opt in to include log text at each preview. Files stay on your computer.
 
 Library, media and references
+Click the star to the right of a video in Playback, Media, Library or References. A gold star marks a favorite. For multiple videos, select them, right-click and choose Add to favorites or Remove from favorites.
+After the first addition, Library > Favorite videos lists your favorites across restarts. Favorites use the original file path across projects. Removing a favorite keeps the video on disk and in other lists.
+
 
 Sort folders and lists, their files, media and references independently. In each panel, choose manual order, name, date added or last opened and the sort direction. Unknown dates appear last. Temporary edits keep their order.
 In Media and References, last opened records a double-click in that panel. Sorting is local and preserves the edit and the numbered A/B comparison order. Switch to manual order to rearrange references.
@@ -82,7 +85,7 @@ In detailed view, drag a title or Alt-drag a title or empty area to move the who
 
 Double-click a track title to expand or collapse its audio. Double-click a clip to select its duration. Shift + double-click selects the whole track. Ctrl + double-click adds or removes one clip. Ctrl + Shift + double-click extends the selection from the last chosen clip through the target, inclusive. With no prior selection, it starts at the playhead. Playback and editing respect discontinuous selections.
 
-Hover over a clip edge to see its first or last frame. Hold Ctrl and drag that edge to hide or recover frames, even between adjoining clips. When you drag the left edge inward, the gap stays visible until you release it, then the clips close up. The Editing menu in the viewer header holds the link and copy options. Use Drawing or Comments below the colour swatch to open the corresponding panel. Click the active button again to close it.
+Hover over a clip edge to see the handle without moving the playhead. Hold Ctrl and drag the edge to preview the trim and hide or recover frames, even between adjoining clips. When you drag the left edge inward, the gap stays visible until you release it, then the clips close up. The Editing menu in the viewer header holds the link and copy options. Use Drawing or Comments below the colour swatch to open the corresponding panel. Click the active button again to close it.
 
 When audio and video are unlinked, the longer stream continues on its own. Projects saved with different audio and video lengths on the same track require Cadence 2.0.16 or a compatible version to reopen.
 

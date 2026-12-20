@@ -5,7 +5,6 @@ from library_style import (icon, style_button, media_details, SourceRows, Librar
 from PySide6.QtGui import QImage,QPixmap,QIcon
 from PySide6.QtCore import Qt,Signal,QEvent,QSignalBlocker,QByteArray
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QListWidget,QListWidgetItem,QAbstractItemView,QPushButton,QMenu,QLabel,QScrollArea
-from model import locate
 from reference_sequence import ReferenceSequence
 from ui_text import tr
 
@@ -33,6 +32,7 @@ class ReferenceQueueMixin:
     def build_reference_list(self, controls):
         page=QWidget(); page.setObjectName('studioPage'); layout=QVBoxLayout(page); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
         self.ref_thumbnails={}
+        self.reference_items={}
         self.reference_split=split=LibrarySplitter(Qt.Vertical); split.setChildrenCollapsible(False); split.setHandleWidth(6)
         layout.addWidget(split)
         queue=QWidget(); split.addWidget(queue); layout=QVBoxLayout(queue); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
@@ -43,6 +43,7 @@ class ReferenceQueueMixin:
         heading=panel_strip(layout,'heading')
         self.ref_caption,self.ref_count=panel_heading(heading,tr('Ordre A/B'))
         self.reference_list=ReferenceList(); self.reference_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.reference_list.setUniformItemSizes(True)
         from source_order import SourceOrder
         self.reference_sort=SourceOrder(self,self.reference_list,'references','Trier les références',heading)
         self.reference_list.setItemDelegate(SourceRows(self.reference_list,ordered=True,thumbnails=self.source_previews))
@@ -102,7 +103,8 @@ class ReferenceQueueMixin:
         key=None
         if track:
             frame+=self.compare_offset.value()
-            if 0<=frame<track.length: key=locate(track.segments,frame)[0]
+            hit = track.clip_at(frame)
+            if hit: key=hit[2].media
         signature=(identity,key,self.doc.media.get(key,{}).get('name'),track.info.name if track else '')
         if signature==self.track_ref_signature: return
         self.track_ref_signature=signature; self.track_ref_readout.clear()
@@ -121,12 +123,8 @@ class ReferenceQueueMixin:
         image=QImage(array.data,w,h,array.strides[0],QImage.Format.Format_RGB888)
         small=QPixmap.fromImage(image.scaled(56,36,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
         self.ref_thumbnails[key]=QIcon(small)
-        entries=self.reference_entries()
-        for row in range(self.reference_list.count()):
-            item=self.reference_list.item(row)
-            index=item.data(Qt.UserRole)
-            if index<len(entries) and entries[index]['id']==key:
-                item.setIcon(self.ref_thumbnails[key]); item.setData(POSTER_ROLE,True)
+        for item in self.reference_items.get(key, ()):
+            item.setIcon(self.ref_thumbnails[key]); item.setData(POSTER_ROLE,True)
 
     def reference_entries(self):
         pool={**self.doc.media,**self.reference_sources}
@@ -141,6 +139,7 @@ class ReferenceQueueMixin:
         from source_order import SourceItem
         self.reference_sort.begin_rows()
         with QSignalBlocker(self.reference_list):
+            self.reference_items.clear()
             self.reference_list.clear()
             for index,media in enumerate(self.reference_entries()):
                 name=media['name']+(tr(' · indisponible') if media.get('available') is False else '')
@@ -151,9 +150,11 @@ class ReferenceQueueMixin:
                 set_preview(item,media)
                 item.setToolTip(media['path']); item.setFlags(item.flags()&~Qt.ItemFlag.ItemIsDropEnabled)
                 self.reference_sort.register(item,media)
+                self.reference_items.setdefault(media['id'],[]).append(item)
             self.reference_sort.apply()
         self.ref_count.setText(str(self.reference_list.count())); self.ref_button_state()
-        self.ref_thumbnails={k:v for k,v in self.ref_thumbnails.items() if k in self.reference_order}
+        active=set(self.reference_order)
+        self.ref_thumbnails={k:v for k,v in self.ref_thumbnails.items() if k in active}
 
     def set_reference_sequence(self,entries,append=False):
         self.reference_track_id=None
@@ -194,6 +195,7 @@ class ReferenceQueueMixin:
         if item and not item.isSelected(): self.reference_list.setCurrentItem(item)
         menu=QMenu(self.reference_list); menu.addAction(tr('Ajouter des références…'),self.open_reference)
         if self.reference_list.selectedItems():
+            self.playlists_panel.favorite_menu(menu, self.reference_list)
             if self.reference_sort.mode=='manual':
                 menu.addSeparator(); menu.addAction(tr('Monter'),lambda:self.move_reference_items(-1)); menu.addAction(tr('Descendre'),lambda:self.move_reference_items(1))
             menu.addSeparator(); menu.addAction(tr('Supprimer'),self.remove_reference_items)

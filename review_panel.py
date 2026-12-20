@@ -494,18 +494,24 @@ class ReviewPanel(QWidget):
             self.clear_range_error()
         key=(state.frame_markers,state.marker_names,state.marker_notes,state.marker_styles)
         with QSignalBlocker(self.items):
-            if self.source is None or not all(a is b for a,b in zip(self.source,key)):
-                self.source=key
+            previous,self.source=self.source,key
+            if previous!=key:
+                frames=previous[0] if previous else ()
+                old_names=dict(previous[1]) if previous else {}
+                old_notes=self.notes if previous else {}
                 self.notes={f:(d,text) for f,d,text in state.marker_notes}
                 self.formats=dict(state.marker_styles)
-                self.times,self.owners=active_intervals(state.frame_markers,self.notes)
+                reindex=previous is None or frames!=state.frame_markers
                 names=dict(state.marker_names)
                 for i,f in enumerate(state.frame_markers):
+                    if i<len(frames) and frames[i]==f and old_names.get(f)==names.get(f) and old_notes.get(f)==self.notes.get(f):
+                        continue
                     item=self.items.item(i)
                     if item is None:
                         item=QListWidgetItem(icon('mark'),'')
                         self.items.addItem(item)
                     duration,text=self.notes.get(f,(1,''))
+                    if old_notes.get(f,(1,''))[0]!=duration: reindex=True
                     label=names.get(f) or ' '.join(text.splitlines())
                     span=str(f) if duration==1 else f'{f}–{f+duration-1}'
                     item.setText(f'{span}   {label}' if label else span)
@@ -514,6 +520,8 @@ class ReviewPanel(QWidget):
                     item.setData(TITLE_ROLE,label)
                 while self.items.count()>len(state.frame_markers):
                     self.items.takeItem(self.items.count()-1)
+                if reindex:
+                    self.times,self.owners=active_intervals(state.frame_markers,self.notes)
             i=bisect_right(self.times,state.position)-1
             frame=self.owners[i] if i>=0 else None
             if self.timeline_ranges:

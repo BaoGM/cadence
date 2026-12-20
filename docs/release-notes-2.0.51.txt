@@ -1,0 +1,17 @@
+Cadence 2.0.51 — Windows
+
+Français
+
+- Le survol du début ou de la fin d’un clip laisse la tête de lecture en place. L’aperçu du rognage apparaît quand vous faites glisser la poignée.
+- Cliquez sur l’étoile d’une vidéo dans Lecture, Médias, Bibliothèque ou Références pour la retrouver dans Bibliothèque > Vidéos favorites. Le clic droit permet aussi de traiter plusieurs vidéos. Retirer un favori conserve le fichier et les clips du montage.
+- La lecture et les déplacements dans les montages très découpés sont plus réactifs. La timeline redessine les zones qui changent. Les pistes audio désactivées demandent moins de travail pendant les déplacements.
+- Après une coupe ou un changement d’exposition, les panneaux réutilisent les lignes inchangées. Le tri de la bibliothèque, l’affichage des vignettes de références et l’enregistrement des projets et des favoris sont plus rapides sur les grandes listes.
+- Les listes de dessins et de commentaires s’actualisent plus rapidement sur les projets riches en annotations. La mémoire consacrée au repérage des clips est limitée et libérée au changement de projet.
+
+English
+
+- Hovering over the start or end of a clip keeps the playhead in place. Drag the trim handle to preview the edit.
+- Click the star next to a video in Playback, Media, Library or References to find it under Library > Favorite videos. Right-click a selection to update several videos at once. Removing a favorite keeps the original file and timeline clips intact.
+- Playback and seeking are more responsive on timelines with many cuts. Cadence redraws the affected areas and skips extra processing on disabled audio tracks while scrubbing.
+- After a cut or exposure change, panels reuse unchanged rows. Large libraries benefit from faster sorting and reference thumbnail updates. Saving large projects and favorite lists takes less time.
+- Drawing and comment lists update faster on heavily annotated projects. Cadence limits the memory used to locate clips and clears the index when you switch projects.

@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, Signal, QRectF, QPointF, QEvent, QVariantAnimatio
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QImage, QPainterPath, QPainterPathStroker, QPolygonF
 from PySide6.QtWidgets import QApplication, QWidget, QDoubleSpinBox, QSpinBox, QMenu, QPushButton
 from native_render import preview_levels
-from model import clip_at, locate
+from model import clip_at, locate, segment_index
 from drag import ContinuousDrag
 from drawing_timeline import DrawingTimeline
 from timeline_drop import ClipDragPreview
@@ -405,13 +405,11 @@ class Timeline(TrackRows,QWidget):
     drawingClipboardRequested=Signal(str,int,int)
     def __init__(self):
         super().__init__(); self.setFocusPolicy(Qt.FocusPolicy.ClickFocus); self.setFixedHeight(100); self.state=None; self.fps=24; self.media={}; self.anchor=None; self.drag=False; self.wave={}
-        from timeline_index import SegmentIndex
-        self.track_indices={'video':SegmentIndex(),'audio':SegmentIndex()}
         self.simple=False; self.selection_track='video'; self.drawing_track=DrawingTimeline(self)
         self._row_padding = {}
         self.track_scroll = TrackScrollBar(self)
         self.track_scroll.valueChanged.connect(self.layout_media_rows)
-        self.zoom=1.; self.view_start=0.; self.nav=None; self.hover_x=None; self.transport_hover_x=None; self.external_scrubbing=False
+        self.zoom=1.; self.view_start=0.; self.nav=None; self.hover_x=None; self.hover_point=None; self.transport_hover_x=None; self.external_scrubbing=False
         self.units='frames'; self.gesture=None; self.move_span=None; self.drop_frame=None; self.ghost_x=None; self.animated_x=None; self.linked=True; self.leave_gap=False
         self.drag_animation=QVariantAnimation(self); self.drag_animation.setDuration(110); self.drag_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.drag_animation.valueChanged.connect(self.animate_drop)
         self.clip_preview=ClipDragPreview(self)
@@ -437,11 +435,30 @@ class Timeline(TrackRows,QWidget):
         if lifting: self.clip_preview.lift()
         if changed or lifting: self.clip_preview.describe_target()
         self.update()
+    def set_playhead(self, state):
+        old = self.state
+        self.state = state
+        if (self.simple or not old or old.tracks is not state.tracks or not state.length
+                or self.anchor is not None or self.clip_trim.plan or self.clip_preview.phase
+                or (self.reorder_preview and self.reorder_preview.destination)):
+            self.update()
+            return
+        # The ruler, markers and drawing keys can change away from the cursor.
+        # In the media rows only the old and new playhead columns have changed.
+        top, width = self.media_top(), self.width()
+        origin, scale = self.track_left(), self.track_width() / self.span()
+        self.update(0, 0, width, top)
+        for position in (old.position, state.position):
+            frame = min(position, state.length - 1)
+            x = origin + (frame - self.view_start) * scale
+            left = max(0, math.floor(x) - 7)
+            right = min(width, math.ceil(x + scale) + 7)
+            if right > left:
+                self.update(left, top, right - left, self.height() - top)
+
     def set_document(self,state,media,fps):
         if self.clip_trim.plan and (not state or self.clip_trim.plan.track not in state.tracks):
             self.cancel_clip_drag()
-        elif not self.clip_trim.plan and self.clip_trim.frame and (not state or self.clip_trim.frame.track not in state.tracks):
-            self.clip_trim.clear_preview(redraw=False)
         if self.state and not state:
             self.marker_hover.cancel()
         notes_changed=self.state and state and (
@@ -563,7 +580,6 @@ class Timeline(TrackRows,QWidget):
         p.fillRect(QRectF(x1,y,x2-x1,h),QColor(218,249,245,76)); p.restore()
     def leaveEvent(self,event):
         self.hover_marker=None; self.hover_point=None; self.drawing_track.hover_handle=None
-        if self.clip_trim.plan is None: self.clip_trim.hover(None)
         self.hover_x=None; self.update(); super().leaveEvent(event)
     def wheelEvent(self,e):
         if (not self.track_scroll.isHidden() and e.position().x() < self.track_left()
@@ -607,7 +623,7 @@ class Timeline(TrackRows,QWidget):
     def media_boundaries(self):
         if not self.state: return []
         positions=[]; last=None
-        for _,at,segment in self.track_indices['video'].visible(self.active_media.segments,self.view_start,self.view_start+self.span()):
+        for _,at,segment in segment_index.visible(self.active_media.segments,self.view_start,self.view_start+self.span()):
             x=self.x_for(at)
             if at and self.track_left()<x<self.track_right() and (last is None or x-last>=3):
                 positions.append(x); last=x
@@ -623,7 +639,7 @@ class Timeline(TrackRows,QWidget):
         from timeline_skin import paint
         painter=QPainter(self)
         try:
-            paint(self,painter)
+            paint(self,painter,e.region())
             self.clip_trim.paint(painter)
             if getattr(self,'reorder_line',None) is not None:
                 painter.fillRect(0,self.reorder_line,self.width(),2,QColor('#68e0cf'))
@@ -888,11 +904,8 @@ class Timeline(TrackRows,QWidget):
         if e.button()==Qt.LeftButton and self.state and e.modifiers() in (Qt.ControlModifier,Qt.ControlModifier|Qt.ShiftModifier):
             self._ctrl_snapshot=(e.position(),e.modifiers(),self.selected_clip_spans())
             if e.modifiers()&Qt.ShiftModifier and (self.simple_track_rect().contains(e.position()) if self.simple else self.media_row_at(e.position().y()) is not None):
-                self.clip_trim.hover(None)
                 e.accept(); return
             if self.clip_trim.start(e): return
-        if not self.clip_trim.plan:
-            self.clip_trim.hover(None)
         if self.toggle_media_selection(e): return
         if self.press_media_title(e): return
         self.activate_media_row(e.position().y())
@@ -935,7 +948,6 @@ class Timeline(TrackRows,QWidget):
         if not e.buttons(): self.marker_hover.hover(marker,e.position())
         self.hover_marker=marker[0] if marker else None
         edge = self.clip_trim.hit(e.position()) if not (marker or grip or e.buttons()) and e.modifiers() in (Qt.NoModifier,Qt.ControlModifier) else None
-        self.clip_trim.hover(edge)
         if grip: self.setCursor(Qt.CursorShape.SizeHorCursor)
         elif marker: self.setCursor(Qt.CursorShape.OpenHandCursor if e.modifiers()==Qt.ControlModifier else Qt.CursorShape.PointingHandCursor)
         elif edge: self.setCursor(Qt.CursorShape.SizeHorCursor)

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 class DrawingRasterCache:
     def __init__(self,budget=256*1024*1024):
         self.budget=max(0,int(budget)); self.bytes=0; self.entries=OrderedDict(); self.admitted=None
-        self.origins={}; self.priority={}; self.source=None
+        self.origins={}; self.priority={}; self.source=None; self.previews=()
 
     @contextmanager
     def batch(self,marks,width,height):
@@ -21,9 +21,10 @@ class DrawingRasterCache:
         finally: self.admitted=previous; self.priority=previous_priority
 
     def clear(self):
-        self.entries.clear(); self.origins.clear(); self.bytes=0; self.source=None
+        self.entries.clear(); self.origins.clear(); self.bytes=0; self.source=None; self.previews=()
 
-    def retain(self,keys):
+    def retain(self,keys,previews=()):
+        self.previews=tuple(id(key.marks) for key in previews) if previews else ()
         if keys is self.source: return
         self.source=keys
         retained={id(key.marks) for key in keys}
@@ -56,7 +57,7 @@ class DrawingRasterCache:
         if not area.isEmpty(): area=area.adjusted(-2,-2,2,2).intersected(image.rect())
         origin=(origin[0]+area.x(),origin[1]+area.y()); image=image.copy(area) if not area.isEmpty() else QImage()
         size=image.sizeInBytes()
-        if marks and size<=self.budget:
+        if marks and size<=self.budget and identity[0] not in self.previews:
             victims=sorted(self.entries,key=lambda key:self.priority.get(key,float('inf')),reverse=True)
             needed=self.bytes+size-self.budget; removed=0; chosen=[]
             for victim in victims:
